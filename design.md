@@ -122,6 +122,14 @@ An error in the function leaves the window open, with the restarts `retry-frame`
 and `close-window`. The thread that called `run` makes every frame; other threads hand it work
 with `call-in-window`, which only the window on the desktop takes up.
 
+`frames-until` runs the same loop inside a frame. The frame around it keeps its draw list, and the
+frames inside get one of their own, since the state of drawing, such as clips and transforms, is
+in the draw list.
+
+Sound is mixed at the end of each frame, a little more than will be heard before the next. A
+`sound-stream` is a sound whose samples are only those that wait: its function is called for more
+when a voice reaches their end, and those that were heard are dropped.
+
 ## What a window keeps
 
 What lasts from one frame to the next belongs to a window, so that a test can draw in a

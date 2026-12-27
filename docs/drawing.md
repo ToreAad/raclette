@@ -49,7 +49,7 @@ than that, `window-density` says how many, and text and shapes use them all.
 | Gamepads | `gamepad-pressed-p` | `gamepad-down-p`, `gamepad-axis` |
 
 Keys are keywords: `:a`, `:1`, `:space`, `:return`, `:escape`, `:left`, `:f5`,
-`:left-shift`. Mouse buttons are `:left`, `:right` and `:middle`.
+`:left-shift`, `:ø`. A letter or sign is the one printed on the key. Mouse buttons are `:left`, `:right` and `:middle`.
 
 ```lisp
 (defvar *x* 100.0)
@@ -61,7 +61,39 @@ Keys are keywords: `:a`, `:1`, `:space`, `:return`, `:escape`, `:left`, `:f5`,
 
 For text use `typed-text`, not keys: it knows the user's keyboard and accents.
 `mouse-x`, `mouse-y`, `mouse-dx`, `mouse-dy` and `mouse-wheel` are what they say, and
-`dropped-files` holds the paths of files just dropped on the window.
+`dropped-files` holds the paths of files just dropped on the window. `pointer-kind` says whether
+a `:mouse`, a `:pen` or a finger, `:touch`, moved the mouse last.
+
+`events` has all that happened since the last frame, in order, as [lists](testing.md#events). An editor
+needs that, since a slow frame may bring several letters with an arrow key between them:
+
+```lisp
+(defun edit (string cursor)
+  "STRING and CURSOR after what was typed in this frame."
+  (dolist (event (rl:events) (values string cursor))
+    (case (first event)
+      (:text (setf string (concatenate 'string (subseq string 0 cursor) (second event) (subseq string cursor)))
+       (incf cursor (length (second event))))
+      (:key-down (case (second event)
+                   (:left (setf cursor (max 0 (1- cursor))))
+                   (:right (setf cursor (min (length string) (1+ cursor)))))))))
+```
+
+## Waiting inside a frame
+
+A frame should be short, for nothing is drawn meanwhile. When a function deep inside it must
+have an answer before it can go on, `frames-until` draws other frames until there is one:
+
+```lisp
+(defun sure-p ()
+  (eq :yes (rl:frames-until (lambda ()
+                              (rl:clear rl:+dark-blue+)
+                              (rl:draw-text "Sure? Y or N" 20 20)
+                              (cond ((rl:key-pressed-p :y) :yes)
+                                    ((rl:key-pressed-p :n) :no))))))
+```
+
+This is how a program can have a debugger of its own in its window. It does not work in a web page.
 
 ## Shapes
 
@@ -264,6 +296,26 @@ shader.
 from a function of time. `play-sound` returns a voice, whose `voice-volume`,
 `voice-pan`, `voice-pitch` and `voice-paused` can be set while it plays; for music,
 give `:loop t`. `rl:*volume*` is for everything.
+
+What is not known beforehand, such as a synthesizer's music, is made while it plays. The
+function gives the next samples, as many as it likes, whenever more are needed:
+
+```lisp
+(defvar *phase* 0.0)
+(defvar *pitch* 220.0)
+
+(defun hum ()
+  (let ((samples (make-array 512 :element-type 'single-float)))
+    (dotimes (i 512 samples)
+      (setf *phase* (mod (+ *phase* (/ *pitch* 22050)) 1.0)
+            (aref samples i) (* 0.2 (sin (* 2 3.1415927 *phase*)))))))
+
+(defvar *hum* (rl:make-sound-stream 'hum :rate 22050))
+```
+
+`(rl:play-sound *hum*)` starts it. The samples are asked for between frames, so there is no other
+thread to be careful with, but a frame that takes longer than the sound that waits, 0.06 seconds,
+leaves a hole in it. `rl:*sound-ahead*` makes more of it wait.
 
 ## Speed
 

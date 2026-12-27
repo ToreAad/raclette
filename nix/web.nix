@@ -2,18 +2,22 @@
 # to put on any web server. See docs/web.md. Without a program it has the examples.
 pkgs:
 { name ? "raclette-examples"
-  # The ASDF system to compile after raclette, and the directory with its ASD file.
+  # The ASDF system to compile after raclette, such as "garden" or "garden/page", and the
+  # directory with its ASD file. Of what it depends on, the systems in the same file come along.
 , system ? null
 , src ? null
   # Directories in src that it reads files from, when it is built or in the page.
 , files ? [ ]
   # The page itself: see web/index.html.
 , page ? ../web/index.html
+  # One HTML file that has everything in it, instead of several.
+, single ? false
 }:
 let
-  inherit (pkgs) lib stdenv callPackage ecl emscripten;
+  inherit (pkgs) lib stdenv callPackage ecl emscripten nodejs;
   ecl-wasm = callPackage ./ecl-wasm.nix { };
-  systems = if system == null then "raclette.asd raclette/examples" else "${system}/${system}.asd ${system}";
+  directory = lib.head (lib.splitString "/" system);
+  systems = if system == null then "raclette.asd raclette/examples" else "${directory}/${directory}.asd ${system}";
 in
 stdenv.mkDerivation {
   pname = "${name}-web";
@@ -24,7 +28,7 @@ stdenv.mkDerivation {
     fileset = lib.fileset.unions [ ../raclette.asd ../src ../assets ../examples ../web ../LICENSE ../NOTICE.md ];
   };
 
-  nativeBuildInputs = [ ecl emscripten ];
+  nativeBuildInputs = [ ecl emscripten nodejs ];
 
   buildPhase = ''
     runHook preBuild
@@ -34,7 +38,7 @@ stdenv.mkDerivation {
     cp -r ${emscripten}/share/emscripten/cache $EM_CACHE
     chmod -R u+w $EM_CACHE
 
-    ${lib.optionalString (system != null) "cp -r ${src} ${system}; chmod -R u+w ${system}"}
+    ${lib.optionalString (system != null) "cp -r ${src} ${directory}; chmod -R u+w ${directory}"}
     mkdir objects page
     ecl --norc --load web/compile.lisp -- ${ecl-wasm}/target-info.lsp objects raclette.asd raclette ${systems}
 
@@ -48,7 +52,8 @@ stdenv.mkDerivation {
       -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web -lidbfs.js
       -sEXPORTED_RUNTIME_METHODS=HEAPU32,FS,IDBFS -sEXPORTED_FUNCTIONS=_main,_malloc,_free
       --embed-file assets@/assets
-      ${lib.concatMapStringsSep " " (f: "--embed-file ${system}/${f}@/${system}/${f}") files}
+      ${lib.optionalString single "-sSINGLE_FILE=1"}
+      ${lib.concatMapStringsSep " " (f: "--embed-file ${directory}/${f}@/${directory}/${f}") files}
     )
     emcc objects/raclette.o objects/libraclette-web.a ${ecl-wasm}/libecl.a ${ecl-wasm}/libeclgc.a \
       ${ecl-wasm}/libeclgmp.a -lm "''${flags[@]}" -o page/raclette-web.js
@@ -59,7 +64,11 @@ stdenv.mkDerivation {
     runHook preInstall
     cp -r page $out
     cp web/raclette.js LICENSE NOTICE.md assets/OFL.txt $out/
-    cp ${page} $out/index.html
+    ${if single then ''
+      node web/single.mjs ${page} $out > index.html
+      rm $out/*.js
+      mv index.html $out/
+    '' else "cp ${page} $out/index.html"}
     runHook postInstall
   '';
 

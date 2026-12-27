@@ -19,7 +19,7 @@ calls `rl:run`. In your `flake.nix`, with raclette as an input:
 ```nix
 packages.x86_64-linux.web = raclette.lib.webPage nixpkgs.legacyPackages.x86_64-linux {
   name = "garden";
-  system = "garden";       # the system to compile
+  system = "garden";       # the system to compile, or another in the same file, as "garden/page"
   src = ./.;               # where garden.asd is
   files = [ "assets" ];    # directories it reads files from
   page = ./index.html;
@@ -41,21 +41,41 @@ The page needs a canvas with the id `raclette`, and says what to start:
 ```
 
 `nix build .#web` makes a directory to put on a web server. It does not work opened as a file,
-since browsers do not load WebAssembly that way.
+since browsers do not load WebAssembly that way. With `single = true;` it makes one HTML file
+instead, which does, and which can be sent to someone; it is half as large again.
 
 The canvas fills the element it is in. With `:resizable nil` it has the size given to `run`.
+
+## What the page can do
+
+`open` returns an object once the program has started:
+
+- `key("left", true)` holds a key down and `key("left", false)` lets it go, for buttons beside the
+  canvas, as a game needs on a telephone.
+- `evaluate("(+ 1 2)")` evaluates Lisp and returns what came out, as text.
+- `times` has the frames drawn, and the milliseconds they took in all and at worst.
+
+What it gives the program goes in the option `files`, and is read there like any other file:
+
+```js
+await open(create, canvas, "garden:main", { files: { "/plan.txt": "roses\ntulips\n" } });
+```
+
+So a page can be made once and then filled in for each document or game, by a program that has
+neither Nix nor a compiler.
 
 ## What is different
 
 - **`run` returns at once,** and the page calls Lisp for each frame. Do nothing after it.
-- **There is one thread.** `start` and threads of your own signal an error.
+- **There is one thread.** `start` and threads of your own signal an error, and so does `frames-until`,
+  since a frame has to end before anything can happen in the page.
 - **An error ends the program,** and its message goes to `onerror`. Nobody could answer a debugger.
 - **raclette itself checks less.** It is compiled to believe what it is told, which makes it some
   times faster, so a wrong argument may do harm instead of signalling an error. Try your program on
   the desktop first. Your own code keeps its checks.
 - **Files are packed into the page.** `(asdf:system-relative-pathname "garden" "assets/ship.png")` finds
   them. What you write in `(uiop:xdg-data-home)` the browser keeps until the next visit.
-- **Your system may depend on raclette and nothing else.** Of ASDF and UIOP there are only the two
+- **Your system may depend on raclette and on systems in its own ASD file,** and nothing else. Of ASDF and UIOP there are only the two
   functions above. `#+emscripten` marks what is only for the page, and `#+sbcl` what is not for it.
 - **There is no sound before the first click or key.** Browsers do not allow it.
 - **Shaders** are GLSL ES 3.00, which is stricter: write `2.0`, not `2`, where a float is meant.

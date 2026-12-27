@@ -1,0 +1,40 @@
+#+TITLE: 027 What clonsol needs
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Platforms and shipping
+:DEPENDS: 005 026
+:CREATED: 2026-12-27
+:END:
+
+* Goal
+clonsol, a fantasy console, could draw and play with raclette instead of SDL2, on the desktop and in a page.
+
+* Scope
+- What its platform layer does that raclette could not. Not the change to clonsol itself
+
+* Acceptance criteria
+- clonsol's own runtime plays carts in a page made by =lib.webPage=, with their sound
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- clonsol: =src/platform.lisp=, =src/ui-render.lisp=, =src/audio.lisp=, =src/loop.lisp=, =src/player.lisp=, =web/index.html=
+
+* Results
+- =make-sound-stream=: a sound that a function makes while it plays, in blocks of any size and at any rate.
+  =*sound-ahead*= says how much waits to be heard
+- =frames-until=: frames inside a frame, for its restart panel and its inspector
+- =events=: what happened in a frame, in order, for its editors; =pointer-kind=: mouse, pen or finger
+- Letters such as Ø are keys of their own. On a Norwegian keyboard that key was =:semicolon= before
+- In a page: =single= makes one HTML file, =files= gives the program files, =key= presses keys for buttons in
+  the page, and a system may depend on others in its ASD file. A key comes up under the name it went down with
+- Tried with a copy of clonsol's runtime and 50 lines around it: the cart Arkade ran at its 30 frames a second, from one
+  HTML file opened from the disk, and Reveild at 27, in headless Chromium with OpenGL on the processor
+
+* What clonsol has to do differently
+- Its sound comes from a thread of its own, and goes on while a frame is slow. Here it is made between frames, so
+  =*sound-ahead*= has to cover the slowest. Code that runs for longer than that at the console is heard as a hole
+- When a page falls behind, clonsol runs frames it does not draw. It can go on doing that in its own frame function
+- =update-canvas-region= sends a part of a picture to the graphics card. =touch= sends all of it, 2 MB for the whole map
+- Its page for a telephone draws a second user interface, which here is an offscreen window

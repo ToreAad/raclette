@@ -190,9 +190,11 @@ division by zero are numbers there, not errors."
 (defun key-name (scancode keycode)
   "The keyword for a key. A letter, digit or sign goes by what is printed on the
 key in the user's layout, so that Ctrl+Z is where they expect it; other keys go
-by where they are."
-  (let ((char (and (< 32 keycode 127) (code-char keycode))))
-    (cond ((and char (alphanumericp char)) (intern (string (char-upcase char)) :keyword))
+by where they are. Those are also the keys of a layout without Latin letters, and
+the row of digits, which some layouts have letters on."
+  (let ((char (and (< 32 keycode #x250) (code-char keycode))))
+    (cond ((and char (if (< keycode 127) (alphanumericp char) (and (alpha-char-p char) (not (<= 30 scancode 39)))))
+           (intern (string (char-upcase char)) :keyword))
           ((and char (getf *punctuation* char)))
           ((< scancode 512) (aref *scancodes* scancode)))))
 
@@ -220,6 +222,7 @@ structures of SDL_events.h, which SDL promises not to move."
          (u8 (at) (cffi:mem-ref event :uint8 at))
          (f32 (at) (cffi:mem-ref event :float at))
          (text (at) (cffi:foreign-string-to-lisp (cffi:mem-ref event :pointer at) :encoding :utf-8))
+         (pointer (which) (case which (#xFFFFFFFF :touch) (#xFFFFFFFE :pen) (t :mouse)))
          (button (n) (case n (1 :left) (2 :middle) (3 :right) (4 :back) (5 :forward))))
     (let ((kind (cdr (assoc (u32 0) *sdl-events*))))
       (case kind
@@ -233,8 +236,9 @@ structures of SDL_events.h, which SDL promises not to move."
         (:key-up (let ((key (key-name (u32 24) (u32 28)))) (when key (list :key-up key))))
         (:text-input (list :text (text 24)))
         (:mouse-motion (list :mouse-move (* mouse-scale (f32 28)) (* mouse-scale (f32 32))
-                             (* mouse-scale (f32 36)) (* mouse-scale (f32 40))))
-        (:mouse-button-down (let ((button (button (u8 24)))) (when button (list :mouse-down button (u8 26)))))
+                             (* mouse-scale (f32 36)) (* mouse-scale (f32 40))
+                             (pointer (u32 20))))
+        (:mouse-button-down (let ((button (button (u8 24)))) (when button (list :mouse-down button (u8 26) (pointer (u32 20))))))
         (:mouse-button-up (let ((button (button (u8 24)))) (when button (list :mouse-up button))))
         (:mouse-wheel (list :wheel (f32 24) (f32 28)))
         (:gamepad-axis-motion

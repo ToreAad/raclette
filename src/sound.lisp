@@ -33,10 +33,75 @@ each a second."
 
 (defvar *voices* '() "The voices that are playing.")
 (defvar *volume* 1.0 "The loudness of everything, 0 to 1.")
+(defvar *sound-ahead* 0.06
+  "How many seconds of sound wait to be heard, at least. More keeps the sound whole when a
+frame takes long; less lets a sound be heard sooner after PLAY-SOUND.")
+
+;;; A sound can also be made while it plays. Then SAMPLES holds only what was
+;;; made and has not been heard, at the rate it was made for.
+
+(defstruct (sound-stream (:include sound) (:copier nil)
+                         (:constructor %make-sound-stream (samples function rate channels)))
+  "A sound that is made while it plays: see MAKE-SOUND-STREAM."
+  (function nil :type (or function symbol))
+  (rate +sample-rate+ :type (integer 1 1000000))
+  (channels 1 :type (integer 1 2))
+  (count 0 :type fixnum)                ; pairs of samples there are in SAMPLES
+  (over nil))                           ; true once FUNCTION has no more
+
+(defun make-sound-stream (function &key (rate +sample-rate+) (channels 1))
+  "A sound that FUNCTION makes while it plays, for music or a synthesizer. FUNCTION, of no arguments,
+returns the next samples, as many as it likes, or nil when the sound is over: a vector of numbers from
+-1 to 1, or of the type (signed-byte 16). RATE is how many there are a second. With 2 CHANNELS, left
+and right come in turn. The function is called between frames, in the thread of the window, and may
+use the same vector each time. A stream is heard once, so play it once."
+  (check-type rate (integer 1 1000000))
+  (check-type channels (integer 1 2))
+  (%make-sound-stream (make-f32-vector 4096) function rate channels))
 
 (defun sound-seconds (sound)
-  "How long SOUND is, in seconds."
-  (/ (length (sound-samples sound)) (* 2.0 +sample-rate+)))
+  "How long SOUND is, in seconds, or nil if it is made while it plays."
+  (unless (sound-stream-p sound)
+    (/ (length (sound-samples sound)) (* 2.0 +sample-rate+))))
+
+(defun add-block (stream block)
+  "Put the samples in BLOCK after those that wait in STREAM."
+  (let* ((channels (sound-stream-channels stream)) (count (floor (length block) channels))
+         (at (* 2 (sound-stream-count stream))) (end (+ at (* 2 count))) (samples (sound-samples stream))
+         (right (1- channels)))
+    (declare (type fixnum channels count at end right) (type f32-vector samples))
+    (when (> end (length samples))
+      (setf samples (replace (make-f32-vector (* 2 end)) samples :end2 at)
+            (sound-samples stream) samples))
+    (macrolet ((copy (type form)
+                 `(let ((block block))
+                    (declare (type ,type block))
+                    (dotimes (i count)
+                      (let ((from (* i channels)) (to (+ at (* 2 i))))
+                        (declare (type fixnum from to))
+                        (setf (aref samples to) (let ((sample (aref block from))) ,form)
+                              (aref samples (1+ to)) (let ((sample (aref block (+ from right)))) ,form)))))))
+      (typecase block
+        (f32-vector (copy f32-vector sample))
+        ((simple-array (signed-byte 16) (*)) (copy (simple-array (signed-byte 16) (*)) (/ (f32 sample) 32768.0)))
+        (t (let ((scale (if (equal (array-element-type block) '(signed-byte 16)) 32768.0 1.0)))
+             (copy vector (/ (f32 sample) scale))))))
+    (setf (sound-stream-count stream) (+ (sound-stream-count stream) count))))
+
+(defun fill-stream (stream count)
+  "Have COUNT pairs of samples wait in STREAM, or fewer if it ends."
+  (loop until (or (sound-stream-over stream) (>= (sound-stream-count stream) count))
+        do (let ((block (restart-case (funcall (sound-stream-function stream))
+                          (end-sound () :report "End the sound that this function makes." nil))))
+             (if (plusp (length block))
+                 (add-block stream block)
+                 (setf (sound-stream-over stream) t)))))
+
+(defun forget-heard (stream count)
+  "Drop the first COUNT pairs of samples in STREAM."
+  (let ((samples (sound-samples stream)) (left (- (sound-stream-count stream) count)))
+    (replace samples samples :start2 (* 2 count) :end2 (* 2 (sound-stream-count stream)))
+    (setf (sound-stream-count stream) left)))
 
 (defun make-sound (seconds function)
   "A sound of SECONDS. FUNCTION gets the time in seconds and returns the sample
@@ -122,7 +187,7 @@ more, of which the first two are kept."
 
 (defun play-sound (sound &key (volume 1) (pan 0) (pitch 1) loop)
   "Start SOUND and return its voice, which can be changed while it plays. LOOP
-plays it over and over, until STOP-SOUND."
+plays it over and over, until STOP-SOUND; a stream goes on by itself."
   (let ((voice (make-voice :sound sound :volume volume :pan pan :pitch pitch :loop loop)))
     (push voice *voices*)
     voice))
@@ -141,20 +206,31 @@ plays it over and over, until STOP-SOUND."
 (defun mix-voice (voice buffer frames)
   "Add FRAMES pairs of samples of VOICE to BUFFER; return false once it is over."
   (declare (type f32-vector buffer) (type fixnum frames))
-  (let* ((samples (sound-samples (voice-sound voice))) (length (floor (length samples) 2))
-         (position (voice-position voice)) (step (float (max 0 (voice-pitch voice)) 1d0))
+  (let* ((sound (voice-sound voice)) (stream (and (sound-stream-p sound) sound))
+         (position (voice-position voice))
+         (step (* (float (max 0 (voice-pitch voice)) 1d0)
+                  (if stream (/ (sound-stream-rate stream) (float +sample-rate+ 1d0)) 1d0)))
+         ;; One more than is reached, to blend with.
+         (samples (progn (when stream (fill-stream stream (+ 2 (ceiling (+ position (* step frames))))))
+                         (sound-samples sound)))
+         (length (if stream (sound-stream-count stream) (floor (length samples) 2)))
+         (loop (and (voice-loop voice) (not stream)))
          (volume (f32 (* (voice-volume voice) *volume*))) (pan (clamp (f32 (voice-pan voice)) -1.0 1.0))
          (left (* volume (min 1.0 (- 1.0 pan)))) (right (* volume (min 1.0 (+ 1.0 pan)))))
-    (declare (type (double-float 0d0 1d12) position step) (type single-float left right) (type fixnum length))
+    (declare (type (double-float 0d0 1d12) position step) (type single-float left right) (type fixnum length)
+             (type f32-vector samples))
     (when (zerop length) (return-from mix-voice nil))
-    (dotimes (i frames (progn (setf (voice-position voice) position) t))
+    (dotimes (i frames (let ((heard (if stream (min length (floor position)) 0)))
+                         (when stream (forget-heard stream heard))
+                         (setf (voice-position voice) (- position heard))
+                         t))
       (when (>= position length)
-        (if (voice-loop voice)
+        (if loop
             (setf position (mod position (float length 1d0)))
             (return nil)))
       (multiple-value-bind (frame part) (floor position)
         (declare (type fixnum frame))
-        (let* ((next (if (< (1+ frame) length) (1+ frame) (if (voice-loop voice) 0 frame)))
+        (let* ((next (if (< (1+ frame) length) (1+ frame) (if loop 0 frame)))
                (part (f32 part)))
           (incf (aref buffer (* 2 i)) (* left (lerp (aref samples (* 2 frame)) (aref samples (* 2 next)) part)))
           (incf (aref buffer (1+ (* 2 i)))

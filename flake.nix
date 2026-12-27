@@ -124,7 +124,7 @@
             inherit (headless pkgs) LIBGL_ALWAYS_SOFTWARE __EGL_VENDOR_LIBRARY_FILENAMES;
           } ''
             export HOME=$TMPDIR
-            node ${./web/check.mjs} ${self.packages.${system}.web}
+            node ${./web/check.mjs} ${self.packages.${system}.web} ${webPage pkgs { single = true; }}
             touch $out
           '';
 

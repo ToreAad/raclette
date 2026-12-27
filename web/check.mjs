@@ -1,6 +1,8 @@
 // check.mjs: open the examples in headless Chromium and use them a little.
 //
-//   node web/check.mjs DIRECTORY         which "just test-web" does, with all it needs
+//   node web/check.mjs DIRECTORY FILE     which "just test-web" does, with all it needs
+//
+// FILE is the same page in one file.
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -77,11 +79,38 @@ const kept = await evaluate(`(progn (raclette-examples.tasks::load-tasks) ${last
 check("what is saved is there the next time", kept === typed, kept);
 
 await openExample("hello");
+await page.mouse.click(300, 300);
+await evaluate(`(progn (defvar cl-user::*blocks* 0) (defvar cl-user::*seen* '())
+  (play-sound (make-sound-stream (lambda () (incf cl-user::*blocks*) (make-array 512 :initial-element 0.01)) :rate 22050))
+  (let ((step *web-step*))
+    (setf *web-step* (lambda () (prog1 (funcall step) (setf cl-user::*seen* (append cl-user::*seen* (input-events (win-input *open*)))))))))`);
+await page.evaluate(() => {
+  const canvas = document.querySelector("canvas");
+  window.raclette.key("left", true);
+  for (const type of ["keydown", "keyup"])
+    canvas.dispatchEvent(new KeyboardEvent(type, { key: type === "keydown" ? "Ø" : "ø", code: "Semicolon", bubbles: true }));
+  canvas.dispatchEvent(new PointerEvent("pointermove", { pointerType: "touch", clientX: 50, clientY: 90, bubbles: true }));
+});
+await page.waitForTimeout(1000);
+const blocks = Number(await evaluate("cl-user::*blocks*"));
+check("a stream is played as fast as it is heard", blocks > 25 && blocks < 80, blocks);
+const seen = await evaluate("(mapcar (lambda (event) (subseq event 0 2)) (remove :mouse-move (reverse cl-user::*seen*) :key #'first))");
+check("keys come from the page, and by what is printed on them",
+      seen.includes("(:KEY-DOWN :LEFT)") && seen.includes("(:KEY-DOWN :Ø)") && seen.includes("(:KEY-UP :Ø)"), seen);
+const kind = await evaluate("(input-pointer (win-input *open*))");
+check("a finger is not a mouse", kind === ":TOUCH", kind);
+
 const error = await evaluate("(car 1)");
 check("an error is a condition, not a crash", error.startsWith("error:"), error);
 await evaluate("(raclette:call-in-window #'raclette:close-window)");
 await page.waitForTimeout(300);
 check("the window closes", (await message()) === "The window was closed.", await message());
+
+await page.goto("file://" + process.argv[3] + "/index.html");
+await page.waitForFunction(() => window.raclette || document.querySelector("#message").textContent !== "Loading…");
+await page.waitForTimeout(500);
+const alone = await page.evaluate(() => window.raclette?.times.frames ?? 0);
+check("a page in one file opens from the disk", alone > 3 && (await message()) === "", alone + (await message()));
 
 await browser.close();
 server.close();

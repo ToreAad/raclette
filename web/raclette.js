@@ -5,6 +5,9 @@
 //   import { open } from "./raclette.js";
 //   await open(create, canvas, "MY-APP:MAIN", { onerror: (text) => ... });
 //
+// open gives back { module, times, evaluate, key }: key(name, down) presses and lets go of a key, for
+// buttons in the page. The option files, as in { "/level.txt": text }, are there for the program to read.
+//
 // The canvas must have the id "raclette". It takes the size of the element it
 // is in, or if the window is not resizable, the size the program asks for.
 
@@ -42,6 +45,9 @@ function keyName(event) {
   const key = event.key;
   if (!event.code.startsWith("Numpad")) {
     if (/^[a-z0-9]$/i.test(key)) return key.toLowerCase();
+    // Letters such as ø, but not on the row of digits, nor those that AltGr makes.
+    if (/^\p{Script=Latin}$/u.test(key) && key.codePointAt(0) < 0x250 && !event.code.startsWith("Digit") &&
+        !event.getModifierState("AltGraph")) return key.toLowerCase();
     if (signs[key]) return signs[key];
   }
   const code = event.code;
@@ -54,7 +60,8 @@ function keyName(event) {
 const lispString = (text) => '"' + text.replace(/["\\]/g, "\\$&") + '"';
 const number = (x) => (Number.isInteger(x) ? String(x) : x.toFixed(4)); // never 1e-7, which is read otherwise
 
-export async function open(create, canvas, main, { onerror = console.error, onclose = () => {}, options = {} } = {}) {
+export async function open(create, canvas, main,
+                           { onerror = console.error, onclose = () => {}, files = {}, options = {} } = {}) {
   let events = [], running = false, size = null, density = 0, result = null, resizable = true;
   let audio = null, playedTo = 0;
   const pads = new Map();
@@ -130,15 +137,19 @@ export async function open(create, canvas, main, { onerror = console.error, oncl
     const box = canvas.getBoundingClientRect();
     return [event.clientX - box.left, event.clientY - box.top];
   };
-  const moved = (event) => tell(":mouse-move", ...[...at(event), event.movementX || 0, event.movementY || 0].map(number));
+  const pointer = (event) => ":" + (event.pointerType || "mouse"); // mouse, pen or touch
+  const moved = (event) =>
+    tell(":mouse-move", ...[...at(event), event.movementX || 0, event.movementY || 0].map(number), pointer(event));
+
+  // Anything in the page that is pressed will do, not only the canvas.
+  for (const name of ["pointerdown", "keydown"]) listen(window, name, wakeSound, { capture: true });
 
   listen(canvas, "pointermove", moved);
   listen(canvas, "pointerdown", (event) => {
     canvas.focus();
     canvas.setPointerCapture(event.pointerId);
-    wakeSound();
     moved(event);
-    if (buttons[event.button]) tell(":mouse-down", ":" + buttons[event.button], Math.max(1, clicks(event)));
+    if (buttons[event.button]) tell(":mouse-down", ":" + buttons[event.button], Math.max(1, clicks(event)), pointer(event));
     event.preventDefault();
   });
   for (const name of ["pointerup", "pointercancel"])
@@ -163,20 +174,28 @@ export async function open(create, canvas, main, { onerror = console.error, oncl
     return lastClick.count;
   }
 
+  // The name a key went down with, so that it comes up with the same: Shift may have changed it.
+  const held = new Map();
   listen(canvas, "keydown", (event) => {
-    wakeSound();
     const command = event.ctrlKey || event.metaKey, key = keyName(event);
     if (event.isComposing) return;
     // The paste event has the text; the key follows it there.
     if (command && key === "v") return;
-    if (key) tell(":key-down", ":" + key, ...(event.repeat ? ["t"] : []));
+    if (key) {
+      if (!event.repeat) held.set(event.code, key);
+      tell(":key-down", ":" + key, ...(event.repeat ? ["t"] : []));
+    }
     const typed = [...event.key].length === 1 && (!command || event.getModifierState("AltGraph"));
     if (typed) tell(":text", lispString(event.key));
     // What belongs to the browser: reload, close, new tab, its tools.
     if (!(/^f\d+$/.test(key) || (command && ["r", "t", "w", "n", "l"].includes(key)) || (command && event.shiftKey)))
       event.preventDefault();
   });
-  listen(canvas, "keyup", (event) => { const key = keyName(event); if (key) tell(":key-up", ":" + key); });
+  listen(canvas, "keyup", (event) => {
+    const key = held.get(event.code) ?? keyName(event);
+    held.delete(event.code);
+    if (key) tell(":key-up", ":" + key);
+  });
   listen(document, "paste", (event) => {
     if (document.activeElement !== canvas) return;
     tell(":clipboard", lispString(event.clipboardData.getData("text/plain")));
@@ -218,6 +237,11 @@ export async function open(create, canvas, main, { onerror = console.error, oncl
   module.FS.mount(module.IDBFS, { autoPersist: true }, "/data");
   await new Promise((done) => module.FS.syncfs(true, (error) => { if (error) console.warn(error); done(); }));
 
+  for (const [path, content] of Object.entries(files)) {
+    module.FS.mkdirTree(path.slice(0, path.lastIndexOf("/")) || "/");
+    module.FS.writeFile(path, content);
+  }
+
   function send(call, text) {
     const codes = Uint32Array.from(text, (char) => char.codePointAt(0));
     const place = module._malloc(4 * codes.length + 4);
@@ -251,5 +275,6 @@ export async function open(create, canvas, main, { onerror = console.error, oncl
   return {
     module, times,
     evaluate(text) { send(module._raclette_evaluate, text); return result; },
+    key(name, down) { tell(down ? ":key-down" : ":key-up", ":" + name); },
   };
 }

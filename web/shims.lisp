@@ -96,12 +96,16 @@
 
 (defpackage #:asdf
   (:use #:cl)
-  (:export #:system-relative-pathname #:defsystem #:test-op))
+  (:export #:system-relative-pathname #:find-system #:defsystem #:test-op))
 (in-package #:asdf)
 
 (defun system-relative-pathname (system name)
   "Where the file NAME of SYSTEM is in the page: see nix/web.nix, which packs them in."
   (pathname (if (equal system "raclette") name (format nil "~A/~A" system name))))
+
+(defun find-system (name &optional (error-p t))
+  "In a page there are no systems to find, only what was compiled into it."
+  (when error-p (error "There is no system ~A in a page." name)))
 
 (defpackage #:uiop
   (:use #:cl)

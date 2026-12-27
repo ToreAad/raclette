@@ -15,7 +15,7 @@
   (:local-nicknames (#:bt #:bordeaux-threads) (#:tg #:trivial-garbage))
   (:documentation "Windows, input, drawing, text, images and sound.")
   ;; The window and its loop
-  (:export #:run #:start #:with-window #:close-window #:call-in-window #:request-frame
+  (:export #:run #:start #:with-window #:close-window #:call-in-window #:request-frame #:frames-until
            #:retry-frame #:skip-frame
            #:window-width #:window-height #:window-density #:window-title #:window-focused-p
            #:fullscreen-p #:mouse-captured-p #:set-cursor #:clipboard
@@ -28,7 +28,7 @@
   (:export #:key-down-p #:key-pressed-p #:key-released-p #:typed-text
            #:mouse-x #:mouse-y #:mouse-dx #:mouse-dy #:mouse-wheel
            #:mouse-down-p #:mouse-pressed-p #:mouse-released-p #:double-clicked-p
-           #:dropped-files
+           #:dropped-files #:events #:pointer-kind
            #:gamepads #:gamepad-down-p #:gamepad-pressed-p #:gamepad-axis)
   ;; Colours
   (:export #:color #:rgba #:hsv #:color-hsv #:red #:green #:blue #:alpha #:fade #:mix
@@ -63,8 +63,8 @@
            #:draw-cylinder #:mesh #:make-mesh #:load-mesh #:draw-mesh
            #:space-to-screen #:screen-ray #:ray-hits-sphere #:ray-hits-cube)
   ;; Sound
-  (:export #:sound #:make-sound #:tone #:load-sound #:bad-sound #:sound-seconds
-           #:play-sound #:stop-sound #:playing-p #:*volume*
+  (:export #:sound #:make-sound #:make-sound-stream #:tone #:load-sound #:bad-sound #:sound-seconds
+           #:play-sound #:stop-sound #:playing-p #:*volume* #:*sound-ahead*
            #:voice #:voice-volume #:voice-pan #:voice-pitch #:voice-loop #:voice-paused)
   ;; Arithmetic and overlap
   (:export #:clamp #:lerp #:remap #:radians

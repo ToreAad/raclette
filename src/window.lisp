@@ -49,9 +49,12 @@ and returns at once.")
   (dt 0.0 :type f32)
   (dts (make-f32-vector 60) :type f32-vector)
   (screenshots '() :type list)
-  (wanted 0 :type fixnum))              ; frames still to draw though nothing happens
+  (wanted 0 :type fixnum)               ; frames still to draw though nothing happens
+  (fps nil) (idle nil)                  ; as given to RUN
+  (stepped 0d0 :type double-float))     ; when the last frame began
 
 (defvar *window* nil "The window that is open, or nil.")
+(defvar *drawing* nil "The window that a frame is being drawn of, or nil.")
 
 (defun the-window ()
   (or *window* (error "There is no window. This works only in a frame: see RACLETTE:RUN.")))
@@ -153,7 +156,7 @@ read a canvas while a window is open: see MAKE-CANVAS."
 
 (defun call-with-kept (function window)
   "Call FUNCTION with the variables of *KEPT* as WINDOW has them."
-  (if (eq window *open*)
+  (if (or (eq window *open*) (eq window *drawing*)) ; a frame inside a frame has them already
       (funcall function)
       (let ((variables (mapcar #'car *kept*)))
         (progv variables (loop for (variable . make) in *kept*
@@ -202,7 +205,7 @@ desktop, the sound is its alone."
   (when (and *voices* (or (null *open*) (eq window *open*)))
     (let ((queued (backend-sound-queued (win-backend window))))
       (if queued
-          (let ((missing (- (round (* +sample-rate+ (max 0.06 (* 2 (min 0.1 (win-dt window)))))) queued)))
+          (let ((missing (- (round (* +sample-rate+ (max *sound-ahead* (* 2 (min 0.1 (win-dt window)))))) queued)))
             (when (plusp missing)
               (backend-queue-sound (win-backend window) (mix-sound missing))))
           ;; Nobody hears it, but it still ends.
@@ -246,7 +249,7 @@ RETRY-FRAME, SKIP-FRAME and CLOSE-WINDOW."
                    (aref (win-dts window) (mod (win-frames window) 60)) (f32 dt))
              (incf (win-time window) dt)
              (when (eq window *open*) (do-jobs))
-             (when (draw-frame-or-not window function)
+             (when (let ((*drawing* window)) (draw-frame-or-not window function))
                ;; Screenshots are taken before the picture is shown: afterwards it may be gone.
                (dolist (path (shiftf (win-screenshots window) '()))
                  (save-image (backend-read (win-backend window) nil) path))
@@ -264,18 +267,17 @@ RETRY-FRAME, SKIP-FRAME and CLOSE-WINDOW."
 (defun frame-stepper (window function fps idle)
   "A function that draws the next frame of WINDOW with FUNCTION, if it is time for one, and returns
 true until the window closes. FPS and IDLE are as for RUN."
-  (let ((before (now))
-        (settling 3))                   ; frames drawn after something happened
+  (setf (win-fps window) fps (win-idle window) idle (win-stepped window) (now))
+  (let ((settling 3))                   ; frames drawn after something happened
     (lambda ()
-      (let ((missing (if fps (- (/ 1d0 fps) (- (now) before)) 0)))
+      (let ((missing (if fps (- (/ 1d0 fps) (- (now) (win-stepped window))) 0)))
         (when (or (<= missing 0) (backend-rest (win-backend window) missing))
           (let* ((quiet (and idle (<= settling 0) (<= (win-wanted window) 0) (null *voices*) (null *jobs*)))
                  (events (backend-events (win-backend window) (if quiet 0.1 0.0))))
             (when events (setf settling 3))
             (when (or (not quiet) events (plusp (win-wanted window)) *jobs*)
-              (let ((time (now)))
-                (step-window window function events (if quiet (/ 60d0) (- time before)))
-                (setf before time))
+              (let* ((time (now)) (dt (- time (shiftf (win-stepped window) time))))
+                (step-window window function events (if quiet (/ 60d0) dt)))
               (decf settling)
               (when (plusp (win-wanted window)) (decf (win-wanted window)))))))
       (not (win-closing window)))))
@@ -307,6 +309,23 @@ thread of the process; START calls it in a new one."
                     (unwind-protect (backend-close (win-backend window))
                       (setf *voices* '() *open* nil)))))
   nil)
+
+(defun frames-until (function)
+  "Draw frames with FUNCTION until it returns true, and return that; or nil if the window closes first.
+This is for waiting inside a frame, as for the answer to a question or in a debugger: the frame that
+calls it stops there, the window lives on, and then the frame goes on with what it had drawn. Call it
+outside WITH-UI if FUNCTION uses that. It does not work in a web page, where a frame has to end before
+anything can happen."
+  (let ((window (or *drawing* (error "FRAMES-UNTIL works only in a frame."))) (result nil))
+    #+emscripten (error "A web page cannot wait inside a frame of ~S." window)
+    (let ((list (win-draw-list window))
+          (step (frame-stepper window (lambda () (setf result (funcall function))) (win-fps window) (win-idle window))))
+      (setf (win-draw-list window) (make-draw-list))
+      (unwind-protect (loop while (and (funcall step) (not result)))
+        (setf (win-draw-list window) list)
+        ;; The key that ended the waiting is not for the frame around it.
+        (begin-input (win-input window)))
+      result)))
 
 (defmacro with-window ((&rest options &key &allow-other-keys) &body body)
   "Open a window and run BODY for each frame. OPTIONS are those of RUN. Good for

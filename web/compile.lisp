@@ -31,13 +31,24 @@
           (t (let ((directory (concatenate 'string directory (or pathname (format nil "~A/" name)))))
                (loop for component in components append (files component directory)))))))
 
-(defun system-files (asd system)
+(defun definitions (asd)
+  "The systems defined in the file ASD, each a list of its name and options."
   (with-open-file (in asd)
     (let ((*package* (find-package "ASDF")))
-      (loop for form = (or (read in nil) (error "There is no system ~A in ~A." system asd))
-            when (and (string= (first form) "DEFSYSTEM") (equal (second form) system))
-              return (files (list* :module system :pathname (getf (cddr form) :pathname "") (cddr form))
-                            (namestring (make-pathname :name nil :type nil :defaults asd)))))))
+      (loop for form = (read in nil) while form
+            when (string= (first form) "DEFSYSTEM") collect (rest form)))))
+
+(defun system-files (system definitions directory)
+  "The source files of SYSTEM, one of DEFINITIONS, after those of the others there that it depends on.
+raclette itself is compiled apart."
+  (let ((options (rest (or (assoc system definitions :test #'equal) (error "There is no system ~A." system))))
+        (files '()))
+    (dolist (other (getf options :depends-on))
+      (when (and (stringp other) (string/= other "raclette") (assoc other definitions :test #'equal))
+        (setf files (append files (system-files other definitions directory)))))
+    (remove-duplicates (append files (files (list* :module system :pathname (getf options :pathname "") options)
+                                            directory))
+                       :test #'equal :from-end t)))
 
 (destructuring-bind (target-info out &rest systems) (rest (member "--" ext:*command-args* :test #'string=))
   (let ((target (c:read-target-info target-info)) (objects '()))
@@ -56,7 +67,8 @@
             ;; vector it is given whether it has the type declared, and that is most
             ;; of a frame. What raclette declares has been tried in SBCL, which
             ;; checks it all. The programs that use raclette are compiled with checks.
-            do (dolist (file (system-files asd system))
+            do (dolist (file (system-files system (definitions asd)
+                                              (namestring (make-pathname :name nil :type nil :defaults asd))))
                  (build file (if (equal system "raclette") 0 1)))))
     (with-compilation-unit (:target target)
       (c:build-static-library (format nil "~A/raclette-web" out)

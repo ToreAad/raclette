@@ -192,6 +192,89 @@ layout remember belongs to the window, so that is where to ask for it."
                         (:gamepad-added 4) (:gamepad-down 4 :south) (:gamepad-up 4 :south) (:gamepad-axis 4 :left-x 0.5)
                         (:gamepad-removed 4) (:focus-lost) (:close))))))
 
+(test events-come-in-the-order-they-happened
+  (let ((seen '()))
+    (with-frames () (setf seen (rl:events))
+      (let ((events '((:text "a") (:key-down :left) (:key-down :left t) (:text "ø") (:key-up :left))))
+        (frames events)
+        (is (equal events seen))
+        (frames ())
+        (is (null seen))))))
+
+(test the-pointer-may-be-a-finger
+  (let ((kind nil))
+    (with-frames () (setf kind (rl:pointer-kind))
+      (is (eq :mouse kind))
+      (frames '((:mouse-move 5 5 0 0 :touch) (:mouse-down :left 1 :touch) (:mouse-up :left)))
+      (is (eq :touch kind))
+      (frames ())
+      (is (eq :touch kind))
+      (frames '((:mouse-move 6 6 1 1 :mouse)))
+      (is (eq :mouse kind)))))
+
+(test keys-go-by-what-is-printed-on-them
+  (is (eq :a (rl::key-name 20 97)) "The key A of a French keyboard, where Q is on others.")
+  (is (eq :ø (rl::key-name 51 #xF8)))
+  (is (eq :semicolon (rl::key-name 51 59)))
+  (is (eq :a (rl::key-name 4 #x444)) "A Russian keyboard still has Ctrl+A.")
+  (is (eq :2 (rl::key-name 31 #xE9)) "A digit key with a letter on it.")
+  (is (eq :left (rl::key-name 80 #x40000050))))
+
+(test a-frame-can-wait-for-other-frames
+  (let ((inner 0) (window (rl:make-offscreen-window 20 20)) (answer nil) (pressed :not-asked) (outer 0))
+    (flet ((ask ()
+             (rl:clear rl:+red+)
+             (rl::apply-event rl::*input* '(:key-down :return))
+             (when (= 3 (incf inner)) :yes)))
+      (let ((image (rl:frame window (lambda ()
+                                      (incf outer)
+                                      (rl:clear rl:+black+)
+                                      (rl:with-transform (:x 10 :y 0)
+                                        (rl:draw-rectangle 0 0 5 5 rl:+white+)
+                                        (setf answer (rl:frames-until #'ask))
+                                        (rl:draw-rectangle 0 10 5 5 rl:+green+))
+                                      (setf pressed (rl:key-pressed-p :return))))))
+        (is (eq :yes answer))
+        (is (= 3 inner))
+        (is (= 1 outer))
+        (is (not pressed) "The frame saw the key that ended the waiting.")
+        (is (= rl:+black+ (rl:pixel image 2 2)) "What the frames inside drew is still there.")
+        (is (= rl:+white+ (rl:pixel image 12 2)) "What was drawn before the waiting is lost.")
+        (is (= rl:+green+ (rl:pixel image 12 12)))))
+    (signals error (rl:frames-until (constantly t)))))
+
+(test waiting-in-a-frame-ends-with-the-window
+  (let ((answer :none))
+    (rl:frame (rl:make-offscreen-window 20 20)
+              (lambda () (setf answer (rl:frames-until (lambda () (rl:close-window) nil)))))
+    (is (null answer))))
+
+(defun mixed (sound frames &rest options)
+  "The left samples of FRAMES pairs of what is heard of SOUND, mixed 100 at a time."
+  (let ((rl::*voices* '()) (rl:*volume* 1.0))
+    (apply #'rl:play-sound sound options)
+    (loop repeat (ceiling frames 100)
+          append (loop with mixed = (rl::mix-sound 100) for i below 100 collect (aref mixed (* 2 i))))))
+
+(test a-stream-sounds-as-the-same-sound-made-at-once
+  (flet ((wave (i) (* 0.5 (sin (* i 0.05)))))
+    (dolist (size '(1 7 512))
+      (let* ((made 0)
+             (stream (rl:make-sound-stream
+                      (lambda () (coerce (loop repeat size collect (wave made) do (incf made)) 'vector)))))
+        (is (loop for sample in (mixed stream 2000) for i from 0 always (< (abs (- sample (wave i))) 1e-4))
+            "In blocks of ~D." size)))))
+
+(test a-stream-has-a-rate-and-an-end
+  (let* ((block (make-array 100 :element-type '(signed-byte 16) :initial-element 16384)) (blocks 4)
+         (heard (mixed (rl:make-sound-stream (lambda () (when (<= 0 (decf blocks)) block)) :rate 24000) 1200)))
+    (is (every (lambda (sample) (= 0.5 sample)) (subseq heard 0 799)))
+    (is (every #'zerop (subseq heard 800)))
+    (is (null (rl:sound-seconds (rl:make-sound-stream (constantly nil))))))
+  (let ((left-and-right (make-array 4 :element-type 'single-float :initial-contents '(1.0 0.0 1.0 0.0))))
+    (is (every (lambda (sample) (= 1.0 sample))
+               (mixed (rl:make-sound-stream (constantly left-and-right) :channels 2) 200)))))
+
 (test mistyped-events-are-errors
   (signals error (with-frames () nil (frames '((:mouse-wheel 0 1))))))
 

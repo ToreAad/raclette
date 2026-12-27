@@ -72,6 +72,18 @@ Draw COUNT more frames though nothing happens: for a window run with :IDLE.
 ```
 
 ```lisp
+(frames-until function) ; function
+```
+
+```text
+Draw frames with FUNCTION until it returns true, and return that; or nil if the window closes first.
+This is for waiting inside a frame, as for the answer to a question or in a debugger: the frame that
+calls it stops there, the window lives on, and then the frame goes on with what it had drawn. Call it
+outside WITH-UI if FUNCTION uses that. It does not work in a web page, where a frame has to end before
+anything can happen.
+```
+
+```lisp
 retry-frame ; restart
 ```
 
@@ -248,7 +260,7 @@ A sixtieth of a second passes each time.
 ```
 
 ```text
-True while KEY is held. A key is a keyword: :A, :5, :SPACE, :LEFT, :F1, :SHIFT.
+True while KEY is held. A key is a keyword: :A, :Ø, :5, :SPACE, :LEFT, :F1, :SHIFT.
 ```
 
 ```lisp
@@ -355,6 +367,25 @@ True in the frame in which BUTTON goes down for the second time in a double clic
 
 ```text
 The paths of files dropped on the window since the last frame.
+```
+
+```lisp
+(events) ; function
+```
+
+```text
+What happened since the last frame, in the order it happened: a list of lists such as (:key-down :a),
+(:key-down :a t) when the key repeats, (:text "a") and (:mouse-down :left). An editor needs this, where a key
+and the letters typed before and after it may come in one frame. docs/testing.md lists the events.
+```
+
+```lisp
+(pointer-kind) ; function
+```
+
+```text
+What last moved or pressed the mouse: :MOUSE, :PEN or :TOUCH. A finger needs larger things to press, and
+does not hover.
 ```
 
 ```lisp
@@ -1411,6 +1442,18 @@ then, from -1 to 1, or two values for left and right.
 ```
 
 ```lisp
+(make-sound-stream function &key (rate +sample-rate+) (channels 1)) ; function
+```
+
+```text
+A sound that FUNCTION makes while it plays, for music or a synthesizer. FUNCTION, of no arguments,
+returns the next samples, as many as it likes, or nil when the sound is over: a vector of numbers from
+-1 to 1, or of the type (signed-byte 16). RATE is how many there are a second. With 2 CHANNELS, left
+and right come in turn. The function is called between frames, in the thread of the window, and may
+use the same vector each time. A stream is heard once, so play it once.
+```
+
+```lisp
 (tone frequency seconds &key (shape :sine) (volume 0.5) (attack 0.005) (release 0.05) (slide 0)) ; function
 ```
 
@@ -1442,7 +1485,7 @@ The data given to LOAD-SOUND is not a WAV file raclette can read.
 ```
 
 ```text
-How long SOUND is, in seconds.
+How long SOUND is, in seconds, or nil if it is made while it plays.
 ```
 
 ```lisp
@@ -1451,7 +1494,7 @@ How long SOUND is, in seconds.
 
 ```text
 Start SOUND and return its voice, which can be changed while it plays. LOOP
-plays it over and over, until STOP-SOUND.
+plays it over and over, until STOP-SOUND; a stream goes on by itself.
 ```
 
 ```lisp
@@ -1476,6 +1519,15 @@ True while WHAT, a voice or a sound, is playing.
 
 ```text
 The loudness of everything, 0 to 1.
+```
+
+```lisp
+*sound-ahead* ; variable
+```
+
+```text
+How many seconds of sound wait to be heard, at least. More keeps the sound whole when a
+frame takes long; less lets a sound be heard sooner after PLAY-SOUND.
 ```
 
 ```lisp
