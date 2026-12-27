@@ -4,7 +4,9 @@
 ;;; display and no library. The tests look at the pixels it draws, tests/gl.lisp
 ;;; compares its pictures with those of the graphics card, and the pictures in
 ;;; the documentation are drawn by it. It is written to agree with the graphics
-;;; card and to be read; it is quick enough for a still picture, not for a game.
+;;; card and to be read. Upright rectangles, which is what pictures and letters
+;;; are, have a way of their own, quick enough for a user interface; a game with
+;;; other shapes needs the graphics card.
 
 (deftype corner ()
   "A corner of a triangle: x y z w, u v, red green blue alpha."
@@ -201,6 +203,97 @@ SCALE, they are the shares of the corners A, B and C."
                           (incf wa (aref across 0)) (incf wb (aref across 1)) (incf wc (aref across 2))))
                (dotimes (i 3) (incf (aref edges i) (aref down i)))))))
 
+;;; Upright rectangles. The two triangles of one would give the same pixels, many
+;;; times slower.
+
+(defun quad-at (list i end)
+  "The first of the four vertices, if the six indices of LIST from I, before END, are an upright rectangle of
+one colour, as %QUAD makes them; else nil."
+  (declare (type draw-list list) (type index i end))
+  (let ((indices (draw-list-indices list)) (floats (draw-list-floats list)) (colors (draw-list-colors list)))
+    (when (<= (+ i 6) end)
+      (let* ((a (aref indices i)) (at (* 5 a)))
+        (declare (type index a at))
+        (flet ((follows (k n) (= (aref indices (+ i k)) (+ a n)))
+               (same (n m) (= (aref floats (+ at n)) (aref floats (+ at m)))))
+          (declare (inline follows same))
+          (and (follows 1 1) (follows 2 2) (follows 3 0) (follows 4 2) (follows 5 3)
+               ;; x y z u v of the corners are at 0, 5, 10 and 15, clockwise from the top left.
+               (same 0 15) (same 5 10) (same 1 6) (same 11 16) (same 3 18) (same 8 13) (same 4 9) (same 14 19)
+               (< (aref floats at) (aref floats (+ at 5))) (< (aref floats (+ at 1)) (aref floats (+ at 11)))
+               (= (aref colors a) (aref colors (+ a 1)) (aref colors (+ a 2)) (aref colors (+ a 3)))
+               a))))))
+
+(defun fill-pixels (pixels stride x0 y0 x1 y1 color mode)
+  "Draw a rectangle of one COLOR."
+  (declare (type u32-vector pixels) (type fixnum stride x0 y0 x1 y1) (type color color))
+  (let ((solid (or (eq mode :replace) (and (eq mode :alpha) (= 255 (alpha color))))))
+    (loop for y of-type fixnum from y0 below y1
+          for line of-type fixnum = (the fixnum (* y stride))
+          do (if solid
+                 (fill pixels color :start (+ line x0) :end (+ line x1))
+                 (loop for at of-type fixnum from (+ line x0) below (+ line x1)
+                       do (setf (aref pixels at) (mix-pixel color (aref pixels at) mode)))))))
+
+(defun texel-places (first step count limit)
+  "Which texels, of LIMIT, the middles of COUNT pixels are in, when the first is at FIRST and STEP lies between them."
+  (declare (type single-float first step) (type fixnum count limit))
+  (let ((places (make-array count :element-type 'fixnum)))
+    (dotimes (i count places)
+      (setf (aref places i) (clamp (the fixnum (floor (+ first (* step i)))) 0 (1- limit))))))
+
+(declaim (inline clear-p))
+(defun clear-p (color) (zerop (logand 255 (the color color))))
+
+(defun copy-pixels (pixels stride x0 y0 columns rows image color mode)
+  "Draw IMAGE from X0, Y0, multiplied by COLOR. COLUMNS and ROWS say which texel each pixel has."
+  (declare (type u32-vector pixels) (type fixnum stride x0 y0) (type color color)
+           (type (simple-array fixnum (*)) columns rows))
+  (let ((texels (image-pixels image)) (width (image-width image)) (over (eq mode :alpha)) (plain (= color +white+)))
+    (loop for row across rows for line of-type fixnum from (the fixnum (+ x0 (the fixnum (* y0 stride)))) by stride
+          for from of-type fixnum = (* row width)
+          do (loop for column across columns for at of-type fixnum from line
+                   do (let ((texel (aref texels (+ from column))))
+                        ;; Most of a letter is clear, or solid.
+                        (unless (and over (clear-p texel))
+                          (let ((source (if plain texel (modulate color texel))))
+                            (setf (aref pixels at)
+                                  (if (and over (= 255 (logand 255 source)))
+                                      source
+                                      (mix-pixel source (aref pixels at) mode))))))))))
+
+(defun draw-software-quad (surface state bounds list a)
+  "Draw the rectangle whose vertices in LIST begin with A, inside BOUNDS."
+  (declare (type draw-list list) (type index a))
+  (let* ((floats (draw-list-floats list)) (at (* 5 a)) (density (surface-density surface))
+         (left (* density (aref floats at))) (right (* density (aref floats (+ at 5))))
+         (top (* density (aref floats (+ at 1)))) (bottom (* density (aref floats (+ at 11))))
+         (u0 (aref floats (+ at 3))) (v0 (aref floats (+ at 4)))
+         (du (/ (- (aref floats (+ at 8)) u0) (- right left))) (dv (/ (- (aref floats (+ at 14)) v0) (- bottom top)))
+         (color (aref (draw-list-colors list) a)) (image (state-image state)) (mode (state-blend state))
+         (target (surface-image surface)) (pixels (image-pixels target)) (stride (image-width target)))
+    (declare (type single-float left right top bottom u0 v0 du dv) (type index at))
+    (flet ((first-pixel (edge) (ash (+ 127 (fix256 edge)) -8))) ; the first whose middle is not before EDGE
+      (destructuring-bind (x0 y0 x1 y1) bounds
+        (declare (type fixnum x0 y0 x1 y1))
+        (setf x0 (max x0 (first-pixel left)) x1 (min x1 (first-pixel right))
+              y0 (max y0 (first-pixel top)) y1 (min y1 (first-pixel bottom)))
+        (when (and (< x0 x1) (< y0 y1))
+          (let ((u (+ u0 (* du (- (+ 0.5 x0) left)))) (v (+ v0 (* dv (- (+ 0.5 y0) top)))))
+            (declare (type single-float u v))
+            (cond ((or (null image) (and (zerop du) (zerop dv)))
+                   (fill-pixels pixels stride x0 y0 x1 y1
+                                (if image (modulate color (sample-image image u0 v0)) color) mode))
+                  ((or (eq (image-filter image) :nearest) (and (whole-steps-p u du) (whole-steps-p v dv)))
+                   (copy-pixels pixels stride x0 y0 (texel-places u du (- x1 x0) (image-width image))
+                                (texel-places v dv (- y1 y0) (image-height image)) image color mode))
+                  (t (loop for y of-type fixnum from y0 below y1
+                           do (loop for x of-type fixnum from x0 below x1
+                                    for at of-type fixnum from (+ x0 (the fixnum (* y stride)))
+                                    do (let ((texel (sample-image image (+ u (* du (- x x0))) (+ v (* dv (- y y0))))))
+                                         (setf (aref pixels at)
+                                               (mix-pixel (modulate color texel) (aref pixels at) mode)))))))))))))
+
 (defun draw-software-line (surface state bounds a b)
   "Draw a line one pixel wide between the corners A and B on the screen."
   (let* ((target (surface-image surface)) (depths (and (state-projection state) (surface-depth-buffer surface)))
@@ -237,34 +330,47 @@ SCALE, they are the shares of the corners A, B and C."
                      :start (+ x0 (* y (image-width image))) :end (+ x1 (* y (image-width image)))))
       (when (surface-depths surface) (fill (surface-depths surface) 1e9)))))
 
+(defun whole-steps-p (first step)
+  "True if pixels at FIRST and every STEP after it are in the middle of a texel each, so that no filter matters."
+  (declare (type single-float first step))
+  (and (< (abs (- step 1.0)) 1e-4) (< (abs (- (nth-value 1 (floor first)) 0.5)) 0.004)))
+
+(defun draw-software-triangles (command surface bounds list)
+  "Draw the triangles or lines of COMMAND, which is of LIST, on SURFACE inside BOUNDS."
+  (let* ((state (command-state command)) (matrix (state-projection state)) (lines (state-lines state))
+         (image (surface-image surface)) (width (image-width image)) (height (image-height image))
+         (density (surface-density surface)) (indices (draw-list-indices list))
+         (corners (loop repeat (if lines 2 3) collect (make-corner))) (n (length corners))
+         (i (command-start command)) (end (+ i (command-count command))))
+    (declare (type index i end n))
+    (loop while (< i end)
+          do (let ((quad (and (not lines) (not matrix) (quad-at list i end))))
+               (cond (quad (draw-software-quad surface state bounds list quad) (incf i 6))
+                     (t
+                      (loop for corner in corners for k of-type index from 0
+                            do (load-corner corner list (aref indices (+ i k)) matrix)
+                               (unless matrix
+                                 (setf (aref corner 0) (* density (aref corner 0))
+                                       (aref corner 1) (* density (aref corner 1)))))
+                      (let ((polygon (if matrix
+                                         (mapcar (lambda (c) (project-corner c width height)) (clip-near corners))
+                                         corners)))
+                        (if lines
+                            (when (rest polygon)
+                              (draw-software-line surface state bounds (first polygon) (second polygon)))
+                            (loop for (b c) on (rest polygon) while c
+                                  do (draw-software-triangle surface state bounds (first polygon) b c))))
+                      (incf i n)))))))
+
 (defun render-software (list target)
   "Draw everything in the draw list LIST on the image TARGET."
-  (let* ((window (make-surface target (draw-list-density list))) (surfaces (list (cons nil window)))
-         (indices (draw-list-indices list)) (triangle (list (make-corner) (make-corner) (make-corner))))
+  (let ((surfaces (list (cons nil (make-surface target (draw-list-density list))))))
     (loop for command across (draw-list-commands list)
-          do (let* ((state (command-state command)) (canvas (state-canvas state)) (matrix (state-projection state))
+          do (let* ((state (command-state command)) (canvas (state-canvas state))
                     (surface (cdr (or (assoc canvas surfaces)
-                                      (first (push (cons canvas (make-surface canvas 1.0)) surfaces)))))
-                    (image (surface-image surface)) (width (image-width image)) (height (image-height image))
-                    (density (surface-density surface)) (bounds (clip-bounds state surface))
-                    ;; A line has two corners.
-                    (corners (if (state-lines state) (butlast triangle) triangle)) (n (length corners)))
+                                      (first (push (cons canvas (make-surface canvas 1.0)) surfaces))))))
                (when canvas (touch canvas))
                (if (state-clear state)
                    (clear-surface surface state)
-                   (loop for i from (command-start command) below (+ (command-start command) (command-count command)) by n
-                         do (loop for corner in corners for k from 0
-                                  do (load-corner corner list (aref indices (+ i k)) matrix)
-                                     (unless matrix
-                                       (setf (aref corner 0) (* density (aref corner 0))
-                                             (aref corner 1) (* density (aref corner 1)))))
-                            (let ((polygon (if matrix
-                                               (mapcar (lambda (c) (project-corner c width height)) (clip-near corners))
-                                               corners)))
-                              (cond ((state-lines state)
-                                     (when (rest polygon)
-                                       (draw-software-line surface state bounds (first polygon) (second polygon))))
-                                    (t (loop for (b c) on (rest polygon)
-                                             while c
-                                             do (draw-software-triangle surface state bounds (first polygon) b c)))))))))
+                   (draw-software-triangles command surface (clip-bounds state surface) list))))
     (touch target)))

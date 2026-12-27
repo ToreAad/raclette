@@ -18,6 +18,12 @@ the library in the environment variable RACLETTE_SDL3. Drawing on images with ~
 WITH-IMAGE works without it."
                      (no-sdl-names condition)))))
 
+(define-condition no-opengl (error)
+  ((reason :initarg :reason :reader no-opengl-reason))
+  (:documentation "This machine has no OpenGL 3.3, which RUN needs. OPEN-WINDOW can do without.")
+  (:report (lambda (condition stream)
+             (format stream "No window with OpenGL 3.3 could be opened: ~A" (no-opengl-reason condition)))))
+
 (defvar *sdl* nil "The SDL library while it is open.")
 
 (defun sdl-names ()
@@ -94,6 +100,7 @@ WITH-IMAGE works without it."
   (sdl-gl-set-attribute "SDL_GL_SetAttribute" :uint32 (attribute :int) (value :int))
   (sdl-create-window "SDL_CreateWindow" :pointer (title :string) (width :int) (height :int) (flags :uint64))
   (sdl-destroy-window "SDL_DestroyWindow" :void (window :pointer))
+  (sdl-set-window-size "SDL_SetWindowSize" :uint32 (window :pointer) (width :int) (height :int))
   (sdl-show-window "SDL_ShowWindow" :uint32 (window :pointer))
   (sdl-gl-create-context "SDL_GL_CreateContext" :pointer (window :pointer))
   (sdl-gl-destroy-context "SDL_GL_DestroyContext" :uint32 (context :pointer))
@@ -151,10 +158,6 @@ WITH-IMAGE works without it."
 (declaim (inline truep))
 (defun truep (bool) (logtest #xFF bool))
 
-(defun sdl-check (bool what)
-  (unless (truep bool) (error "~A: ~A" what (sdl-get-error)))
-  bool)
-
 (defmacro with-foreign-floats (() &body body)
   "Run BODY, which calls C, with floating point as C has it: overflow and
 division by zero are numbers there, not errors."
@@ -198,6 +201,18 @@ the row of digits, which some layouts have letters on."
           ((and char (getf *punctuation* char)))
           ((< scancode 512) (aref *scancodes* scancode)))))
 
+(defun key-character (keycode)
+  "The character printed on the key, or nil if there is another name on it."
+  ;; Keys without a character have one of the two high bits.
+  (let ((char (and (< 32 keycode char-code-limit) (code-char keycode))))
+    (when (and char (graphic-char-p char)) char)))
+
+(defun modifiers (bits)
+  "The names of the modifiers in BITS, as SDL_keycode.h numbers them. AltGr is one of its own where the
+system says so, and else the right Alt."
+  (loop for (name mask) in '((:shift #x3) (:ctrl #xC0) (:alt #x300) (:super #xC00) (:altgr #x4000))
+        when (logtest mask bits) collect name))
+
 ;;; Events.
 
 (defvar *gamepad-buttons*
@@ -211,7 +226,7 @@ the row of digits, which some layouts have letters on."
     (#x214 . :window-display-scale-changed) (#x300 . :key-down) (#x301 . :key-up) (#x303 . :text-input)
     (#x400 . :mouse-motion) (#x401 . :mouse-button-down) (#x402 . :mouse-button-up) (#x403 . :mouse-wheel)
     (#x650 . :gamepad-axis-motion) (#x651 . :gamepad-button-down) (#x652 . :gamepad-button-up)
-    (#x653 . :gamepad-added) (#x654 . :gamepad-removed) (#x1000 . :drop-file))
+    (#x653 . :gamepad-added) (#x654 . :gamepad-removed) (#x1000 . :drop-file) (#x1100 . :audio-device-added))
   "The events of SDL_events.h that are read here: their numbers, and their names without SDL_EVENT_.")
 
 (defun read-event (event mouse-scale)
@@ -232,7 +247,10 @@ structures of SDL_events.h, which SDL promises not to move."
         (:window-exposed '(:exposed))
         (:window-focus-gained '(:focus))
         (:window-focus-lost '(:focus-lost))
-        (:key-down (let ((key (key-name (u32 24) (u32 28)))) (when key (list :key-down key (truep (u8 37))))))
+        (:key-down (let ((key (key-name (u32 24) (u32 28))))
+                     (when key
+                       (list :key-down key (truep (u8 37)) (key-character (u32 28))
+                             (modifiers (cffi:mem-ref event :uint16 32))))))
         (:key-up (let ((key (key-name (u32 24) (u32 28)))) (when key (list :key-up key))))
         (:text-input (list :text (text 24)))
         (:mouse-motion (list :mouse-move (* mouse-scale (f32 28)) (* mouse-scale (f32 32))
@@ -251,6 +269,7 @@ structures of SDL_events.h, which SDL promises not to move."
                  (u32 16) (aref *gamepad-buttons* (u8 20)))))
         (:gamepad-added (sdl-open-gamepad (u32 16)) (list :gamepad-added (u32 16)))
         (:gamepad-removed (list :gamepad-removed (u32 16)))
+        (:audio-device-added (unless (truep (u8 20)) '(:sound-device-added))) ; not a microphone
         (:drop-file (list :drop-file (text 40)))))))
 
 (defvar *cursors*
@@ -263,6 +282,7 @@ structures of SDL_events.h, which SDL promises not to move."
 (defstruct (desktop (:copier nil))
   "The backend of a window on the desktop."
   (window nil) (context nil)
+  (in-pixels nil)                       ; a unit of the window is a pixel, however near they are
   (event nil)                           ; memory for one SDL_Event
   (mouse-scale 1.0 :type f32)
   (pixel-width 0 :type fixnum) (pixel-height 0 :type fixnum)
@@ -273,16 +293,29 @@ structures of SDL_events.h, which SDL promises not to move."
   (garbage (list nil))                  ; a box of textures whose images are gone
   (canvases '()))                       ; weak pointers to what was drawn on
 
-(defun open-native-window (title width height &key resizable vsync samples)
+(defun start-sdl ()
+  (open-sdl)
+  (unless (truep (sdl-init (logior +sdl-init-video+ +sdl-init-gamepad+)))
+    (let ((reason (sdl-get-error)))
+      ;; Otherwise it keeps what it has read of the environment, and would fail again.
+      (sdl-quit)
+      (error "SDL did not start: ~A" reason))))
+
+(defun prepare-desktop (desktop in-pixels)
+  "Give DESKTOP, newly made, what every one has."
+  (setf (desktop-event desktop) (cffi:foreign-alloc :uint8 :count 128)
+        (desktop-in-pixels desktop) in-pixels)
+  desktop)
+
+(defun open-native-window (title width height &key resizable vsync samples in-pixels)
   "Open a window with OpenGL 3.3 and a depth buffer, and return its desktop.
 The window is not seen until SHOW-NATIVE-WINDOW."
-  (open-sdl)
-  (sdl-check (sdl-init (logior +sdl-init-video+ +sdl-init-gamepad+)) "SDL did not start")
+  (start-sdl)
   (loop for (attribute value) on (list +sdl-gl-context-major-version+ 3 +sdl-gl-context-minor-version+ 3
                                        +sdl-gl-context-profile-mask+ +sdl-gl-context-profile-core+
                                        +sdl-gl-doublebuffer+ 1 +sdl-gl-depth-size+ 24) by #'cddr
         do (sdl-gl-set-attribute attribute value))
-  (let* ((scale (sdl-get-display-content-scale (sdl-get-primary-display)))
+  (let* ((scale (if in-pixels 1.0 (sdl-get-display-content-scale (sdl-get-primary-display))))
          (scale (if (plusp scale) scale 1.0))
          (flags (logior +sdl-window-opengl+ +sdl-window-hidden+ +sdl-window-high-pixel-density+
                         (if resizable +sdl-window-resizable+ 0))))
@@ -299,10 +332,9 @@ The window is not seen until SHOW-NATIVE-WINDOW."
         (unless desktop
           (let ((reason (sdl-get-error)))
             (sdl-quit)
-            (error "No window with OpenGL 3.3 could be opened: ~A" reason)))
+            (error 'no-opengl :reason reason)))
         (sdl-gl-set-swap-interval (if vsync 1 0))
-        (setf (desktop-event desktop) (cffi:foreign-alloc :uint8 :count 128))
-        desktop))))
+        (prepare-desktop desktop in-pixels)))))
 
 (defun show-native-window (desktop)
   (sdl-start-text-input (desktop-window desktop))
@@ -314,7 +346,7 @@ The window is not seen until SHOW-NATIVE-WINDOW."
   (unless (member (desktop-sound desktop) '(nil :none))
     (sdl-destroy-audio-stream (desktop-sound desktop)))
   ;; The context takes its textures, buffers and programs with it.
-  (sdl-gl-destroy-context (desktop-context desktop))
+  (when (desktop-context desktop) (sdl-gl-destroy-context (desktop-context desktop)))
   (sdl-destroy-window (desktop-window desktop))
   (cffi:foreign-free (desktop-event desktop))
   (sdl-quit)
@@ -327,7 +359,8 @@ The window is not seen until SHOW-NATIVE-WINDOW."
       (sdl-get-window-size window width height)
       (sdl-get-window-size-in-pixels window pixel-width pixel-height)
       (let* ((w (cffi:mem-ref pixel-width :int)) (h (cffi:mem-ref pixel-height :int))
-             (scale (sdl-get-window-display-scale window)) (density (if (plusp scale) scale 1.0)))
+             (scale (if (desktop-in-pixels desktop) 1.0 (sdl-get-window-display-scale window)))
+             (density (if (plusp scale) scale 1.0)))
         (setf (desktop-pixel-width desktop) w
               (desktop-pixel-height desktop) h
               (desktop-mouse-scale desktop)
@@ -356,6 +389,9 @@ The window is not seen until SHOW-NATIVE-WINDOW."
     (let ((window (desktop-window desktop)))
       (ecase what
         (:title (sdl-set-window-title window value))
+        (:size (destructuring-bind (width height) value
+                 (let ((scale (desktop-mouse-scale desktop)))
+                   (sdl-set-window-size window (round width scale) (round height scale)))))
         (:fullscreen (sdl-set-window-fullscreen window (if value 1 0)))
         (:mouse-captured (sdl-set-window-relative-mouse-mode window (if value 1 0)))
         (:clipboard (sdl-set-clipboard-text value))
@@ -376,20 +412,22 @@ The window is not seen until SHOW-NATIVE-WINDOW."
 
 ;;; Sound.
 
+(defun open-playback (format channels rate)
+  "An open SDL_AudioStream that plays on the default device, whichever that comes to be; or nil."
+  (when (truep (sdl-init-subsystem +sdl-init-audio+))
+    (cffi:with-foreign-object (spec :int 3) ; an SDL_AudioSpec
+      (setf (cffi:mem-aref spec :int 0) format
+            (cffi:mem-aref spec :int 1) channels
+            (cffi:mem-aref spec :int 2) rate)
+      (let ((stream (sdl-open-audio-device-stream +sdl-audio-device-default-playback+ spec
+                                                  (cffi:null-pointer) (cffi:null-pointer))))
+        (unless (cffi:null-pointer-p stream)
+          (sdl-resume-audio-stream-device stream)
+          stream)))))
+
 (defun open-sound (desktop)
   "Open the sound device the first time something is played."
-  (setf (desktop-sound desktop)
-        (or (when (truep (sdl-init-subsystem +sdl-init-audio+))
-              (cffi:with-foreign-object (spec :int 3) ; an SDL_AudioSpec: the format, two channels, the rate
-                (setf (cffi:mem-aref spec :int 0) +sdl-audio-f32+
-                      (cffi:mem-aref spec :int 1) 2
-                      (cffi:mem-aref spec :int 2) +sample-rate+)
-                (let ((stream (sdl-open-audio-device-stream +sdl-audio-device-default-playback+ spec
-                                                            (cffi:null-pointer) (cffi:null-pointer))))
-                  (unless (cffi:null-pointer-p stream)
-                    (sdl-resume-audio-stream-device stream)
-                    stream))))
-            :none)))
+  (setf (desktop-sound desktop) (or (open-playback +sdl-audio-f32+ 2 +sample-rate+) :none)))
 
 (defmethod backend-sound-queued ((desktop desktop))
   (with-foreign-floats ()

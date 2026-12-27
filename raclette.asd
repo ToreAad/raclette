@@ -27,6 +27,7 @@
                (:file "models")
                (:file "sdl")
                (:file "gl")
+               (:file "own-loop")
                ;; What is built on it
                (:module "ui"
                 :serial t

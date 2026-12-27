@@ -39,12 +39,13 @@
 
 (defun apply-event (input event)
   "Change INPUT by EVENT. The events are:
-(:key-down key [repeated]) (:key-up key) (:text string)
+(:key-down key [repeated character modifiers]) (:key-up key) (:text string)
 (:mouse-move x y [dx dy pointer]) (:mouse-down button [clicks pointer]) (:mouse-up button)
 (:wheel x y) (:focus-lost) (:drop-file path)
 (:gamepad-added id) (:gamepad-removed id) (:gamepad-down id button)
 (:gamepad-up id button) (:gamepad-axis id axis value)
-POINTER is :MOUSE, :PEN or :TOUCH."
+POINTER is :MOUSE, :PEN or :TOUCH. CHARACTER is what is printed on the key, if that is a character, and
+MODIFIERS a list of those of :SHIFT :CTRL :ALT :SUPER :ALTGR that are held; the desktop gives both."
   (push event (input-events input))
   (destructuring-bind (kind &optional a b c d e) event
     (flet ((pad () (or (find a (input-gamepads input) :key #'gamepad-id)

@@ -224,10 +224,10 @@ void main() { result = effect(tint, raclette_image, place, where); }
 
 ;;; The window.
 
-(defun open-desktop (title width height &key resizable vsync samples)
-  "Open a window on the desktop; return its backend."
+(defun open-desktop (title width height &rest options)
+  "Open a window on the desktop; return its backend. OPTIONS are those of OPEN-NATIVE-WINDOW."
   (with-foreign-floats ()
-    (let ((desktop (open-native-window title width height :resizable resizable :vsync vsync :samples samples)))
+    (let ((desktop (apply #'open-native-window title width height options)))
       (setf (desktop-vertex-array desktop) (gl-name #'gl-gen-vertex-arrays)
             (desktop-buffers desktop) (loop repeat 3 collect (gl-name #'gl-gen-buffers)))
       (gl-bind-vertex-array (desktop-vertex-array desktop))

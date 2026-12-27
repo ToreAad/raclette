@@ -1,0 +1,34 @@
+#+TITLE: 028 A loop of one's own
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Platforms and shipping
+:DEPENDS: 027
+:CREATED: 2026-12-27
+:END:
+
+* Goal
+A program that already has a loop, and a thread for its sound, can use raclette on the desktop. clonsol is one.
+
+* Scope
+- A window without =run=, sound from any thread, and a window on machines without OpenGL 3.3
+- Not in a web page, which has its own loop
+
+* Acceptance criteria
+- clonsol's desktop console looks as it did with SDL2, and is drawn as fast
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../src/own-loop.lisp][src/own-loop.lisp]], "A loop of your own" in [[file:../docs/drawing.md][docs/drawing.md]]
+
+* Results
+- =open-window=, =window-events=, =begin-drawing=, =with-drawing=, =show-window=, =window-image=, =post-event=
+- =open-sound-output= and =queue-samples=: 16-bit samples, from any thread
+- Without OpenGL 3.3, or with =:software=, the software renderer draws the window. It got a quick way for upright
+  rectangles: clonsol's sprite editor went from 35 to 8 ms a frame
+- =keep-picture=: a frame with nothing new is not drawn. In a page, clonsol's light games take a quarter less time
+- Keys tell the sign printed on them and what is held; =draw-text= takes =:advance=, for text in cells
+- clonsol's pictures were compared with those of SDL2, and its window was timed on Wayland with an Intel UHD 620: from 0.2 to
+  0.7 ms a frame
+- Not tried: Windows and macOS

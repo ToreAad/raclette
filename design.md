@@ -28,7 +28,7 @@ with its near twin, WebGL 2; no plugin system, no scene graph, no configuration 
             /         \
      software          gl                              two ways to draw them
          |              |
-   an image array    sdl  -->  SDL3, OpenGL            all the foreign code
+   an image array    sdl  -->  SDL3, OpenGL            the foreign code
               web/window  -->  a page, WebGL           or this, in a browser
 ```
 
@@ -60,15 +60,19 @@ do not change once made, so `eq` tells whether a new command is needed.
 ## Two renderers
 
 `gl.lisp` sends the draw list to OpenGL. `software.lisp` draws it into an array, with the same
-rules for which pixels are inside. The second exists for tests and for pictures in the
-documentation, and it keeps the first honest: `tests/gl.lisp` draws the examples with both and
+rules for which pixels are inside. The second exists for tests, for pictures in the
+documentation and for machines without OpenGL 3.3, and it keeps the first honest: `tests/gl.lisp` draws the examples with both and
 compares. A backend is a few generic functions named `backend-...`, in `window.lisp`. Drawing
 and showing are two of them, and screenshots are taken in between, by the window and not by
 the backend.
 
+Most triangles come in pairs that make an upright rectangle: letters, plain rectangles, images. The software
+renderer knows these and copies or fills them row by row, which gives the same pixels as the triangles would.
+A test compares the two ways.
+
 ## Foreign code
 
-It is all in `sdl.lisp` and `gl.lisp`, and kept so simple that nothing can go stale.
+It is all in `sdl.lisp`, `gl.lisp` and `own-loop.lisp`, and kept so simple that nothing can go stale.
 `sdl.lisp` has the window, its events, the clipboard and sound; `gl.lisp` draws, and is where
 the two meet, in `open-desktop`. A shader, as programs see it, is a structure with a source in
 `draw-list.lisp`; only its compiling is here.
@@ -131,6 +135,15 @@ in the draw list.
 Sound is mixed at the end of each frame, a little more than will be heard before the next. A
 `sound-stream` is a sound whose samples are only those that wait: its function is called for more
 when a voice reaches their end, and those that were heard are dropped.
+
+A program may have the loop instead: `own-loop.lisp` opens a window and leaves it to the program to ask for
+events, draw and show. It uses the same parts, `begin-drawing`, `finish-drawing` and `take-events`, as `run` does.
+Here is also the window without OpenGL, whose picture SDL puts on the screen, and a way out for samples
+made in another thread. `run` does not fall back to the former, since its programs may have shaders and
+shapes in space, which would be missing or too slow; it signals `no-opengl`.
+
+`keep-picture` leaves out drawing and showing for one frame. Then nothing waits for the screen either, so
+the loop rests for 8 ms instead.
 
 ## What a window keeps
 

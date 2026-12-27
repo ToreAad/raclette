@@ -26,6 +26,7 @@
   (destructuring-bind (kind name &key pathname components ((:if-feature feature) nil conditional) &allow-other-keys)
       component
     (cond ((and conditional (not (member feature *features*))) '())
+          ((equal name "own-loop") '())  ; a page has a loop already
           ((eq kind :file)
            (list (if (equal name "sdl") "web/window" (concatenate 'string directory name))))
           (t (let ((directory (concatenate 'string directory (or pathname (format nil "~A/" name)))))

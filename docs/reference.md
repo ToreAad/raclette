@@ -47,11 +47,11 @@ trying something out; RUN with the name of a function lets it be redefined.
 ```
 
 ```lisp
-(close-window) ; function
+(close-window &optional (window (the-window))) ; function
 ```
 
 ```text
-Close the window after this frame.
+Close the window after this frame; or at once, if it is from OPEN-WINDOW.
 ```
 
 ```lisp
@@ -100,7 +100,7 @@ Give up this frame and go on with the next.
 ```
 
 ```lisp
-(window-width) ; function
+(window-width &optional (window (the-window))) ; function
 ```
 
 ```text
@@ -108,7 +108,7 @@ The width of the window.
 ```
 
 ```lisp
-(window-height) ; function
+(window-height &optional (window (the-window))) ; function
 ```
 
 ```text
@@ -116,7 +116,7 @@ The height of the window.
 ```
 
 ```lisp
-(window-density) ; function
+(window-density &optional (window (the-window))) ; function
 ```
 
 ```text
@@ -124,7 +124,7 @@ How many pixels of the screen there are to a unit of the window: 2 on many lapto
 ```
 
 ```lisp
-(window-title) ; function
+(window-title &optional (window (the-window))) ; function
 ```
 
 ```text
@@ -140,11 +140,19 @@ True while the keyboard goes to the window.
 ```
 
 ```lisp
-(fullscreen-p) ; function
+(fullscreen-p &optional (window (the-window))) ; function
 ```
 
 ```text
 True while the window fills the screen. Setf-able.
+```
+
+```lisp
+(resize-window width height &optional (window (the-window))) ; function
+```
+
+```text
+Ask for the window to be WIDTH by HEIGHT. Its size changes when the desktop has done so.
 ```
 
 ```lisp
@@ -157,16 +165,17 @@ MOUSE-DY go on without end, as for looking around in a game. Setf-able.
 ```
 
 ```lisp
-(set-cursor cursor) ; function
+(set-cursor cursor &optional (window (the-window))) ; function
 ```
 
 ```text
 Show the mouse as CURSOR for this frame: :DEFAULT :TEXT :WAIT :CROSSHAIR
 :POINTER :MOVE :NOT-ALLOWED :RESIZE-X :RESIZE-Y :RESIZE-NWSE :RESIZE-NESW or :NONE.
+In a window from OPEN-WINDOW, it stays so until this is called again.
 ```
 
 ```lisp
-(clipboard) ; function
+(clipboard &optional (window (the-window))) ; function
 ```
 
 ```text
@@ -214,11 +223,28 @@ Write what the window shows after this frame to the PNG file PATH.
 ```
 
 ```lisp
+(keep-picture) ; function
+```
+
+```text
+Show the last picture for one frame more: what this frame draws is not seen. For a program that finds
+that it has nothing new to show, which spares the graphics card, and in a web page most of the work.
+```
+
+```lisp
 no-sdl ; condition
 ```
 
 ```text
 The SDL3 library was not found.
+```
+
+```lisp
+no-opengl ; condition
+```
+
+```text
+This machine has no OpenGL 3.3, which RUN needs. OPEN-WINDOW can do without.
 ```
 
 ### Drawing without a window
@@ -251,6 +277,153 @@ Draw a frame of the offscreen WINDOW with FUNCTION, after EVENTS, and return
 its image, which the next frame draws over. An event is a list such as
 (:mouse-move 10 20), (:mouse-down :left) or (:key-down :a): see APPLY-EVENT.
 A sixtieth of a second passes each time.
+```
+
+### A loop of one's own
+
+```lisp
+(open-window &key (title "raclette") (width 800) (height 450) (resizable t) (vsync t) (samples 4) in-pixels software) ; function
+```
+
+```text
+Open a window and return it, for a program that has its own loop: see WINDOW-EVENTS, BEGIN-DRAWING,
+WITH-DRAWING and SHOW-WINDOW, and CLOSE-WINDOW at the end. RUN is simpler, when it will do.
+
+The options are those of RUN, and two more. IN-PIXELS makes a unit of the window a pixel of the screen,
+however small they are. SOFTWARE draws without the graphics card, slowly, as is also done on a machine
+without OpenGL 3.3.
+```
+
+```lisp
+(window-events window &optional (seconds 0)) ; function
+```
+
+```text
+What happened to WINDOW since the last call, in the order it happened, as EVENTS has it. With SECONDS,
+wait that long for something. Besides those of EVENTS there are (:close), when the user wants the window
+closed, (:resize width height density), (:focus), (:exposed), when it should be shown again, and
+(:sound-device-added).
+```
+
+```lisp
+(post-event window event) ; function
+```
+
+```text
+Have EVENT happen to WINDOW, as if the user did it. An event is a list such as (:key-down :a) or
+(:close): docs/testing.md lists them. For tests and demonstrations.
+```
+
+```lisp
+(begin-drawing window) ; function
+```
+
+```text
+Forget what has been drawn in WINDOW, a window from OPEN-WINDOW or MAKE-OFFSCREEN-WINDOW, to draw it anew.
+Begin with CLEAR: what was there before may be gone, or not.
+```
+
+```lisp
+(with-drawing (window) &body body) ; macro
+```
+
+```text
+Draw BODY in WINDOW, which is from OPEN-WINDOW or MAKE-OFFSCREEN-WINDOW, on top of what has been drawn there
+since BEGIN-DRAWING. It is seen when SHOW-WINDOW is called.
+```
+
+```lisp
+(show-window window) ; function
+```
+
+```text
+Show what has been drawn in WINDOW since BEGIN-DRAWING. More can be drawn on top of it, and shown again.
+```
+
+```lisp
+(window-image window) ; function
+```
+
+```text
+An image of what has been drawn in WINDOW since BEGIN-DRAWING, whether it has been shown or not. That of a
+window in memory is the one it always draws on, so copy it to keep it.
+```
+
+```lisp
+(window-information window) ; function
+```
+
+```text
+What WINDOW, from OPEN-WINDOW, is made with: a plist of :VIDEO, what SDL calls the desktop, such as "wayland",
+:RENDERER, the name of what draws, and :SOFTWARE, true if that is raclette itself.
+```
+
+```lisp
+sound-output ; type
+```
+
+```text
+A way out for samples: see OPEN-SOUND-OUTPUT.
+```
+
+```lisp
+(open-sound-output &key (rate +sample-rate+) (channels 2)) ; function
+```
+
+```text
+A way to play samples as they are made, RATE a second for each of CHANNELS; or nil if there is no sound
+device, and then there may be one after the event (:sound-device-added). Give it samples with QUEUE-SAMPLES, from
+any thread, and often enough that some always wait. It follows the user from the loudspeakers to the
+headphones by itself. Open it after the window, and close it before.
+```
+
+```lisp
+(sound-output-rate instance) ; function
+```
+
+```text
+How many samples of each channel are played a second.
+```
+
+```lisp
+(sound-output-device output) ; function
+```
+
+```text
+What SDL calls the sound system that OUTPUT plays on, such as "pipewire".
+```
+
+```lisp
+(queue-samples output samples &optional (end (length samples))) ; function
+```
+
+```text
+Play SAMPLES, a (simple-array (signed-byte 16) (*)), or those before END, on OUTPUT after those that wait. With
+several channels, a sample of each comes in turn.
+```
+
+```lisp
+(queued-samples output) ; function
+```
+
+```text
+How many samples of each channel wait to be heard on OUTPUT.
+```
+
+```lisp
+(clear-samples output) ; function
+```
+
+```text
+Forget the samples that wait on OUTPUT.
+```
+
+```lisp
+(close-sound-output output) ; function
+```
+
+```text
+Stop OUTPUT at once.
 ```
 
 ### Input
@@ -974,6 +1147,14 @@ vector of octets. FALLBACK is a font to take missing characters from.
 ```
 
 ```lisp
+(font-covers-p font char) ; function
+```
+
+```text
+True if FONT, or the one it falls back on, has a picture of CHAR.
+```
+
+```lisp
 bad-font ; condition
 ```
 
@@ -998,13 +1179,14 @@ A font in which all characters have the same width: JetBrains Mono.
 ```
 
 ```lisp
-(draw-text string x y color &key (size 20) (font *font*) (start 0) end) ; function
+(draw-text string x y color &key (size 20) (font *font*) (start 0) end (advance 0)) ; function
 ```
 
 ```text
 Draw STRING with the top left corner of its first line at X, Y. A newline
-starts a new line. START and END pick a part of the string. Returns the x at
-which the last line ends.
+starts a new line. START and END pick a part of the string. ADVANCE sets how far it
+is from one character to the next, for text in cells of whole pixels; at 0 the font
+does. Returns the x at which the last line ends.
 ```
 
 ```lisp

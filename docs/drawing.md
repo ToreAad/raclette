@@ -6,6 +6,7 @@ are run by the tests; in each, imagine the forms inside your `frame` function.
 - [The window](#the-window) · [Input](#input) · [Shapes](#shapes) · [Paths](#paths)
 - [Text](#text) · [Images](#images) · [Transforms, clips and blending](#transforms-clips-and-blending)
 - [Canvases](#canvases) · [Space](#space) · [Shaders](#shaders) · [Sound](#sound) · [Speed](#speed)
+- [A loop of your own](#a-loop-of-your-own)
 
 ![All the shapes](images/shapes.png)
 
@@ -329,4 +330,51 @@ If it is slow:
 - Switching between images, clips, blends and shaders back and forth costs most.
   Put sprites that are used together in one image and use `:source`.
 - What does not change can be drawn once, on a canvas.
+- When nothing at all has changed, call `keep-picture` instead of drawing: the last picture stays.
 - `(rl:fps)` shows how it goes, and `sb-sprof` sees into raclette as into your own code.
+
+## A loop of your own
+
+`run` is the simplest way, but it decides when a frame is drawn. A program that has a loop already, or draws
+only a little now and then, opens a window itself:
+
+```common-lisp
+(defun main ()
+  (let ((window (rl:open-window :title "Mine" :width 640 :height 480)) (x 0) (y 0))
+    (unwind-protect
+         (loop
+           (dolist (event (rl:window-events window 0.1)) ; wait up to 0.1 seconds for one
+             (case (first event)
+               (:close (return-from main))
+               (:mouse-move (setf x (second event) y (third event)))))
+           (rl:begin-drawing window)
+           (rl:with-drawing (window)
+             (rl:clear rl:+dark-blue+)
+             (rl:draw-circle x y 20 rl:+gold+))
+           (rl:show-window window))
+      (rl:close-window window))))
+```
+
+`window-events` gives [the events](testing.md#events) in order. What is drawn in `with-drawing` adds to what is
+there since `begin-drawing`, so a picture can be made a piece at a time, and shown in between.
+`window-width`, `window-title` and their like take the window as an argument outside of `with-drawing`.
+`post-event` lets a test do what a user would, and `window-image` shows it what came of it.
+
+Without OpenGL 3.3 such a window is drawn by the processor, as offscreen windows are, and has no shaders;
+`window-information` tells. `:in-pixels t` counts in pixels of the screen instead of units.
+
+Such a program may also want to make its sound in a thread of its own, so that a slow frame leaves no
+hole in it:
+
+```common-lisp
+(defvar *out* (rl:open-sound-output :rate 22050 :channels 1)) ; nil if there is no sound device
+
+(defun keep-playing (next-samples)
+  "Call NEXT-SAMPLES for 16-bit samples whenever less than a tenth of a second waits."
+  (loop while *out*
+        do (if (< (rl:queued-samples *out*) 2205)
+               (rl:queue-samples *out* (funcall next-samples))
+               (sleep 0.01))))
+```
+
+None of this is there in a web page.

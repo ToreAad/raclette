@@ -55,6 +55,7 @@ works, and =AGENTS.md= how to work on it.
 | [[file:020-try-by-hand.org][020]] | TODO | Use it by hand for a while |
 | [[file:026-web-page.org][026]] | DONE | In a web page |
 | [[file:027-what-clonsol-needs.org][027]] | DONE | What clonsol needs |
+| [[file:028-a-loop-of-ones-own.org][028]] | DONE | A loop of one's own |
 
 * More of the originals
 | Item | Status | Title |

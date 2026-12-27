@@ -79,6 +79,7 @@ precision highp float; precision highp int;" "How a shader for this OpenGL begin
 
 (defmethod backend-set ((desktop desktop) what value)
   (when (eq what :clipboard) (setf (desktop-clipboard desktop) value))
+  (when (eq what :size) (error "A web page decides itself how large its canvas is, not ~S." 'resize-window))
   (let ((what (full-string (string-downcase what)))
         (value (full-string (cond ((stringp value) value) (value (string-downcase value)) (t "")))))
     (ffi:c-inline (what (length what) value (length value)) (:object :int :object :int) :void

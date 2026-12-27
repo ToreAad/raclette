@@ -50,32 +50,44 @@ and returns at once.")
   (dts (make-f32-vector 60) :type f32-vector)
   (screenshots '() :type list)
   (wanted 0 :type fixnum)               ; frames still to draw though nothing happens
+  (unchanged nil)                       ; KEEP-PICTURE was called in this frame
+  (posted '() :type list)               ; events from POST-EVENT, the last one first
+  (own-loop nil)                        ; opened by OPEN-WINDOW, not RUN
   (fps nil) (idle nil)                  ; as given to RUN
   (stepped 0d0 :type double-float))     ; when the last frame began
 
 (defvar *window* nil "The window that is open, or nil.")
 (defvar *drawing* nil "The window that a frame is being drawn of, or nil.")
 
+(defvar *open* nil "The window that is open on the desktop, or nil; there can be one at a time.")
+
 (defun the-window ()
   (or *window* (error "There is no window. This works only in a frame: see RACLETTE:RUN.")))
 
-(defun window-width () "The width of the window." (win-width (the-window)))
-(defun window-height () "The height of the window." (win-height (the-window)))
-(defun window-density ()
+(defun window-width (&optional (window (the-window))) "The width of the window." (win-width window))
+(defun window-height (&optional (window (the-window))) "The height of the window." (win-height window))
+(defun window-density (&optional (window (the-window)))
   "How many pixels of the screen there are to a unit of the window: 2 on many laptops."
-  (win-density (the-window)))
+  (win-density window))
 (defun window-focused-p () "True while the keyboard goes to the window." (win-focused (the-window)))
 
-(defun window-title () "The title of the window. Setf-able." (win-title (the-window)))
-(defun (setf window-title) (title)
-  (unless (string= title (win-title (the-window)))
-    (backend-set (win-backend (the-window)) :title title))
-  (setf (win-title (the-window)) title))
+(defun window-title (&optional (window (the-window))) "The title of the window. Setf-able." (win-title window))
+(defun (setf window-title) (title &optional (window (the-window)))
+  (unless (string= title (win-title window))
+    (backend-set (win-backend window) :title title))
+  (setf (win-title window) title))
 
-(defun fullscreen-p () "True while the window fills the screen. Setf-able." (win-fullscreen (the-window)))
-(defun (setf fullscreen-p) (value)
-  (backend-set (win-backend (the-window)) :fullscreen value)
-  (setf (win-fullscreen (the-window)) value))
+(defun fullscreen-p (&optional (window (the-window)))
+  "True while the window fills the screen. Setf-able."
+  (win-fullscreen window))
+(defun (setf fullscreen-p) (value &optional (window (the-window)))
+  (backend-set (win-backend window) :fullscreen value)
+  (setf (win-fullscreen window) value))
+
+(defun resize-window (width height &optional (window (the-window)))
+  "Ask for the window to be WIDTH by HEIGHT. Its size changes when the desktop has done so."
+  (backend-set (win-backend window) :size (list width height))
+  nil)
 
 (defun mouse-captured-p ()
   "True while the mouse is hidden and kept in the window, so that MOUSE-DX and
@@ -86,14 +98,17 @@ MOUSE-DY go on without end, as for looking around in a game. Setf-able."
     (backend-set (win-backend (the-window)) :mouse-captured value))
   (setf (win-mouse-captured (the-window)) value))
 
-(defun set-cursor (cursor)
+(defun set-cursor (cursor &optional (window (the-window)))
   "Show the mouse as CURSOR for this frame: :DEFAULT :TEXT :WAIT :CROSSHAIR
-:POINTER :MOVE :NOT-ALLOWED :RESIZE-X :RESIZE-Y :RESIZE-NWSE :RESIZE-NESW or :NONE."
-  (setf (win-next-cursor (the-window)) cursor))
+:POINTER :MOVE :NOT-ALLOWED :RESIZE-X :RESIZE-Y :RESIZE-NWSE :RESIZE-NESW or :NONE.
+In a window from OPEN-WINDOW, it stays so until this is called again."
+  (setf (win-next-cursor window) cursor))
 
-(defun clipboard () "The text on the clipboard. Setf-able." (backend-clipboard (win-backend (the-window))))
-(defun (setf clipboard) (text)
-  (backend-set (win-backend (the-window)) :clipboard text)
+(defun clipboard (&optional (window (the-window)))
+  "The text on the clipboard. Setf-able."
+  (backend-clipboard (win-backend window)))
+(defun (setf clipboard) (text &optional (window (the-window)))
+  (backend-set (win-backend window) :clipboard text)
   text)
 
 (defun elapsed-time () "Seconds since the window opened, a double float." (win-time (the-window)))
@@ -105,9 +120,19 @@ MOUSE-DY go on without end, as for looking around in a game. Setf-able."
   (let ((sum (reduce #'+ (win-dts (the-window)))))
     (if (plusp sum) (round (min 60 (max 1 (win-frames (the-window)))) sum) 0)))
 
-(defun close-window ()
-  "Close the window after this frame."
-  (setf (win-closing (the-window)) t))
+(defun close-window (&optional (window (the-window)))
+  "Close the window after this frame; or at once, if it is from OPEN-WINDOW."
+  (setf (win-closing window) t)
+  (when (shiftf (win-own-loop window) nil)
+    (unwind-protect (backend-close (win-backend window))
+      (setf *voices* '() *open* nil)))
+  nil)
+
+(defun keep-picture ()
+  "Show the last picture for one frame more: what this frame draws is not seen. For a program that finds
+that it has nothing new to show, which spares the graphics card, and in a web page most of the work."
+  (setf (win-unchanged (the-window)) t)
+  nil)
 
 (defun request-frame (&optional (count 1))
   "Draw COUNT more frames though nothing happens: for a window run with :IDLE."
@@ -143,8 +168,6 @@ read a canvas while a window is open: see MAKE-CANVAS."
 ;;; window that is open. The one window on the desktop uses the values the
 ;;; variables have everywhere, so that a program can get things ready before
 ;;; it opens the window, and a REPL can look at them while it is open.
-
-(defvar *open* nil "The window that RUN has open, or nil; there can be one at a time.")
 
 (defvar *kept* '()
   "The variables that a window in memory has values of its own of, each with the function that makes one.")
@@ -195,7 +218,8 @@ frames. Use it from a REPL to change what the frames also change."
                  (setf (win-width window) width (win-height window) height
                        (win-density window) (f32 density))))
       (:focus (setf (win-focused window) t))
-      (:exposed)                        ; it has only to be drawn again, as it will be
+      ;; The one has only to be drawn again, as it will be; the other is for who plays sound himself.
+      ((:exposed :sound-device-added))
       (t (when (eq (first event) :focus-lost) (setf (win-focused window) nil))
          (apply-event (win-input window) event)))))
 
@@ -211,16 +235,27 @@ desktop, the sound is its alone."
           ;; Nobody hears it, but it still ends.
           (mix-sound (round (* +sample-rate+ (min 0.5 (win-dt window)))))))))
 
-(defun draw-frame (window function)
-  "Call FUNCTION and draw what it asks for."
-  (when (atlas-full *atlas*) (empty-atlas *atlas*) (touch (atlas-image *atlas*)))
+(defun begin-drawing (window)
+  "Forget what has been drawn in WINDOW, a window from OPEN-WINDOW or MAKE-OFFSCREEN-WINDOW, to draw it anew.
+Begin with CLEAR: what was there before may be gone, or not."
+  (let ((atlas (win-atlas window)))
+    (when (atlas-full atlas) (empty-atlas atlas) (touch (atlas-image atlas))))
   (reset-draw-list (win-draw-list window) (win-density window))
-  (setf (win-next-cursor window) :default)
-  (funcall function)
+  nil)
+
+(defun finish-drawing (window)
+  "Have the backend of WINDOW draw what is in its draw list."
   (unless (eq (win-cursor window) (win-next-cursor window))
     (backend-set (win-backend window) :cursor (win-next-cursor window))
     (setf (win-cursor window) (win-next-cursor window)))
   (backend-draw (win-backend window) (win-draw-list window) (win-width window) (win-height window)))
+
+(defun draw-frame (window function)
+  "Call FUNCTION and draw what it asks for."
+  (begin-drawing window)
+  (setf (win-next-cursor window) :default (win-unchanged window) nil)
+  (funcall function)
+  (unless (win-unchanged window) (finish-drawing window)))
 
 (defun draw-frame-or-not (window function)
   "Draw a frame of WINDOW with FUNCTION; true if it was drawn. An error in
@@ -237,6 +272,17 @@ FUNCTION can be put right while the window waits."
         (setf (win-closing window) t)
         (return nil)))))
 
+(defun new-events (window seconds)
+  "What happened to WINDOW since the last call, waiting up to SECONDS for something."
+  (let ((posted (reverse (shiftf (win-posted window) '()))))
+    (append posted (backend-events (win-backend window) (if posted 0.0 seconds)))))
+
+(defun post-event (window event)
+  "Have EVENT happen to WINDOW, as if the user did it. An event is a list such as (:key-down :a) or
+(:close): docs/testing.md lists them. For tests and demonstrations."
+  (push event (win-posted window))
+  nil)
+
 (defun step-window (window function events dt)
   "Take EVENTS, let DT seconds pass, and draw one frame of WINDOW with FUNCTION.
 An error in FUNCTION can be put right while the window waits: the restarts are
@@ -250,10 +296,14 @@ RETRY-FRAME, SKIP-FRAME and CLOSE-WINDOW."
              (incf (win-time window) dt)
              (when (eq window *open*) (do-jobs))
              (when (let ((*drawing* window)) (draw-frame-or-not window function))
-               ;; Screenshots are taken before the picture is shown: afterwards it may be gone.
-               (dolist (path (shiftf (win-screenshots window) '()))
-                 (save-image (backend-read (win-backend window) nil) path))
-               (backend-show (win-backend window)))
+               (cond ((win-unchanged window)
+                      ;; Showing a picture is what waits for the screen, and now there is none to show.
+                      (backend-rest (win-backend window) 0.008))
+                     (t
+                      ;; Screenshots are taken before the picture is shown: afterwards it may be gone.
+                      (dolist (path (shiftf (win-screenshots window) '()))
+                        (save-image (backend-read (win-backend window) nil) path))
+                      (backend-show (win-backend window)))))
              (pump-sound window)
              (incf (win-frames window))))
       (call-with-kept #'draw window))
@@ -273,7 +323,7 @@ true until the window closes. FPS and IDLE are as for RUN."
       (let ((missing (if fps (- (/ 1d0 fps) (- (now) (win-stepped window))) 0)))
         (when (or (<= missing 0) (backend-rest (win-backend window) missing))
           (let* ((quiet (and idle (<= settling 0) (<= (win-wanted window) 0) (null *voices*) (null *jobs*)))
-                 (events (backend-events (win-backend window) (if quiet 0.1 0.0))))
+                 (events (new-events window (if quiet 0.1 0.0))))
             (when events (setf settling 3))
             (when (or (not quiet) events (plusp (win-wanted window)) *jobs*)
               (let* ((time (now)) (dt (- time (shiftf (win-stepped window) time))))

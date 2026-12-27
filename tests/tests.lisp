@@ -48,6 +48,35 @@
     (is (= rl:+white+ (rl:pixel image 2 2)))
     (is (= rl:+white+ (rl:pixel image 17 10)))))
 
+(test rectangles-are-drawn-as-their-triangles-are
+  ;; Upright ones have a way of their own in the software renderer; a second vertex colour takes it away.
+  (let ((sheet (rl:generate-image 16 16 (lambda (x y) (rl:rgba (* 16 x) (* 16 y) 90 (if (< x 8) 255 (* 15 y)))))))
+    (flet ((draw (slow filter blend x y width height source tint)
+             (setf (rl:image-filter sheet) filter)
+             (let ((window (rl:make-offscreen-window 60 60)))
+               (copy-seq
+                (rl:image-pixels
+                 (rl:frame window
+                           (lambda ()
+                             (rl:clear #x336699FF)
+                             (rl:with-clip (3 3 50 50)
+                               (rl:with-blend (blend)
+                                 (rl:draw-image sheet x y :width width :height height :source source :tint tint)
+                                 (rl:draw-rectangle (+ 5 x) (+ 5 y) 9.5 7.25 #x8040C080)))
+                             (when slow
+                               (let ((colors (rl::draw-list-colors rl::*draw-list*)))
+                                 (loop for i from 1 below (rl::vertex-count) by 4
+                                       do (setf (aref colors i) (logxor 256 (aref colors i)))))))))))))
+      (loop for (x y width height source tint)
+              in '((10 10 16 16 nil #xFFFFFFFF) (10.3 9.6 37.5 21.2 nil #xFF80FFC0) (-4 20 32 32 (4 4 8 8) #xFFFFFF80)
+                   (20 20 8 40 (12 0 -8 16) #xFFFFFFFF))
+            do (dolist (filter '(:nearest :linear))
+                 (dolist (blend '(:alpha :add :multiply :replace))
+                   (let ((quick (draw nil filter blend x y width height source tint))
+                         (slow (draw t filter blend x y width height source tint)))
+                     (is (<= (loop for a across quick for b across slow count (not (near-color a b 6))) 40)
+                         "~A ~A at ~A" filter blend (list x y width height)))))))))
+
 (defun ink-area (draw)
   "How many pixels DRAW covers with black, on white, counting those half covered as halves."
   (let ((image (rl:with-image (100 100) (rl:clear rl:+white+) (funcall draw))))
@@ -215,6 +244,45 @@ layout remember belongs to the window, so that is where to ask for it."
                         (:gamepad-added 4) (:gamepad-down 4 :south) (:gamepad-up 4 :south) (:gamepad-axis 4 :left-x 0.5)
                         (:gamepad-removed 4) (:focus-lost) (:close))))))
 
+(test a-program-may-have-its-own-loop
+  (let ((window (rl:make-offscreen-window 40 40)))
+    (flet ((color (x y) (rl:pixel (rl:window-image window) x y)))
+      (rl:begin-drawing window)
+      (rl:with-drawing (window) (rl:clear rl:+white+))
+      (rl:with-drawing (window)
+        (rl:draw-rectangle 0 0 20 20 rl:+red+)
+        (rl:with-clip (0 0 10 40) (rl:draw-rectangle 0 0 40 40 rl:+blue+)))
+      (is (equal (list rl:+blue+ rl:+red+ rl:+white+) (list (color 5 5) (color 15 5) (color 30 30))))
+      ;; What was drawn stays, and more goes on top.
+      (rl:show-window window)
+      (rl:with-drawing (window) (rl:draw-rectangle 30 30 5 5 rl:+green+))
+      (is (equal (list rl:+blue+ rl:+green+) (list (color 5 5) (color 31 31))))
+      (rl:begin-drawing window)
+      (rl:with-drawing (window) (rl:clear rl:+black+))
+      (is (= rl:+black+ (color 5 5))))
+    (rl:post-event window '(:key-down :a))
+    (rl:post-event window '(:sound-device-added))
+    (rl:post-event window '(:text "a"))
+    (is (equal '((:key-down :a) (:sound-device-added) (:text "a")) (rl:window-events window)))
+    (is (null (rl:window-events window)))))
+
+(test a-frame-may-keep-the-picture
+  (let ((window (rl:make-offscreen-window 10 10)))
+    (rl:frame window (lambda () (rl:clear rl:+red+)))
+    (is (= rl:+red+ (rl:pixel (rl:frame window (lambda () (rl:clear rl:+blue+) (rl:keep-picture))) 5 5)))
+    (is (= rl:+blue+ (rl:pixel (rl:frame window (lambda () (rl:clear rl:+blue+))) 5 5)))))
+
+(test text-can-go-in-cells
+  (flet ((left (character)
+           (let ((image (rl:with-image (100 30)
+                          (rl:clear rl:+white+)
+                          (rl:draw-text character 0 0 rl:+black+ :font rl:*mono-font* :advance 11))))
+             (loop for x below 100 when (loop for y below 30 thereis (/= rl:+white+ (rl:pixel image x y))) return x))))
+    (is (= 33 (- (left "   |") (left "|")))))
+  (rl:with-image (10 10) (is (near 33 (rl:draw-text "abc" 0 0 rl:+black+ :advance 11))))
+  (is (rl:font-covers-p rl:*mono-font* #\ø))
+  (is (not (rl:font-covers-p rl:*mono-font* (code-char #x4E00)))))
+
 (test events-come-in-the-order-they-happened
   (let ((seen '()))
     (with-frames () (setf seen (rl:events))
@@ -242,6 +310,18 @@ layout remember belongs to the window, so that is where to ask for it."
   (is (eq :a (rl::key-name 4 #x444)) "A Russian keyboard still has Ctrl+A.")
   (is (eq :2 (rl::key-name 31 #xE9)) "A digit key with a letter on it.")
   (is (eq :left (rl::key-name 80 #x40000050))))
+
+(test keys-tell-what-is-on-them-and-what-is-held
+  (cffi:with-foreign-object (event :uint8 128)
+    (flet ((key-down (scancode keycode modifiers)
+             (setf (cffi:mem-ref event :uint32 0) #x300 (cffi:mem-ref event :uint32 24) scancode
+                   (cffi:mem-ref event :uint32 28) keycode (cffi:mem-ref event :uint16 32) modifiers
+                   (cffi:mem-ref event :uint8 37) 0)
+             (rl::read-event event 1.0)))
+      (is (equal '(:key-down :7 nil #\7 (:altgr)) (key-down 36 55 #x4000)))
+      (is (equal '(:key-down :a nil #\a (:shift :ctrl)) (key-down 4 97 #x42)))
+      (is (equal '(:key-down :left nil nil (:alt)) (key-down 80 #x40000050 #x200)))
+      (is (equal '(:key-down :return nil nil ()) (key-down 40 13 #x1000)) "Num Lock is not held."))))
 
 (test a-frame-can-wait-for-other-frames
   (let ((inner 0) (window (rl:make-offscreen-window 20 20)) (answer nil) (pressed :not-asked) (outer 0))

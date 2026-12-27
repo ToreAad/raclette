@@ -42,6 +42,10 @@ vector of octets. FALLBACK is a font to take missing characters from."
              (if (plusp glyph) (values glyph other) (values 0 font))))
           (t (values 0 font)))))
 
+(defun font-covers-p (font char)
+  "True if FONT, or the one it falls back on, has a picture of CHAR."
+  (plusp (font-glyph font (char-code char))))
+
 (declaim (inline font-scale))
 (defun font-scale (font size)
   "How large a unit of FONT is in text of SIZE."
@@ -108,15 +112,16 @@ are kept."
               (setf (gethash key sprites) sprite))
             sprite)))))
 
-(defmacro do-text ((char x string start end font size) &body body)
-  "Run BODY for each character of a line, with X how far from its start it is."
+(defmacro do-text ((char x string start end font size advance) &body body)
+  "Run BODY for each character of a line, with X how far from its start it is. ADVANCE, if it is not
+zero, is how far apart they are."
   (let ((i (gensym)) (s (gensym)))
     `(let ((,s ,string) (,x 0.0))
        (declare (type single-float ,x) (type string ,s))
        (loop for ,i of-type fixnum from ,start below ,end
              do (let ((,char (char ,s ,i)))
                   ,@body
-                  (incf ,x (* ,size (character-advance ,font ,char))))))))
+                  (incf ,x (if (zerop ,advance) (* ,size (character-advance ,font ,char)) ,advance)))))))
 
 (defun text-width (string &key (size 20) (font *font*) (start 0) end)
   "How wide STRING is, or the part of it from START to END, taken as one line."
@@ -153,11 +158,12 @@ atlas small."
           ((and (draw-list-transformed list) (> pixels 24)) (* 4 (round pixels 4)))
           (t pixels))))
 
-(defun draw-text (string x y color &key (size 20) (font *font*) (start 0) end)
+(defun draw-text (string x y color &key (size 20) (font *font*) (start 0) end (advance 0))
   "Draw STRING with the top left corner of its first line at X, Y. A newline
-starts a new line. START and END pick a part of the string. Returns the x at
-which the last line ends."
-  (with-f32 (x y size)
+starts a new line. START and END pick a part of the string. ADVANCE sets how far it
+is from one character to the next, for text in cells of whole pixels; at 0 the font
+does. Returns the x at which the last line ends."
+  (with-f32 (x y size advance)
     (use-atlas)
     (let* ((list *draw-list*) (scale (* (draw-list-density list) (draw-list-scale list)))
            (pixels (glyph-pixels size)) (ratio (/ size pixels))
@@ -181,7 +187,7 @@ which the last line ends."
           (declare (type fixnum line-end) (type single-float baseline))
           (when aligned
             (setf baseline (/ (- (f32 (the fixnum (round (+ ty (* scale baseline))))) ty) scale)))
-          (do-text (char dx string line line-end font size)
+          (do-text (char dx string line line-end font size advance)
             (let ((pen (+ x dx)) (phase 0))
               (declare (type single-float pen) (type (integer 0 3) phase))
               (when aligned
@@ -197,7 +203,7 @@ which the last line ends."
                         (u (sprite-x sprite)) (v (sprite-y sprite)))
                     (%quad left top (+ left (* ratio width)) (+ top (* ratio height))
                            u v (+ u width) (+ v height) color)))))
-            (setf last-end (+ x dx (* size (character-advance font char)))))
+            (setf last-end (+ x dx (if (zerop advance) (* size (character-advance font char)) advance))))
           (when (= line line-end) (setf last-end x))
           (when (>= line-end end) (return last-end))
           (setf line (1+ line-end))

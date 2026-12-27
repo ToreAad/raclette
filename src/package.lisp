@@ -18,12 +18,17 @@
   (:export #:run #:start #:with-window #:close-window #:call-in-window #:request-frame #:frames-until
            #:retry-frame #:skip-frame
            #:window-width #:window-height #:window-density #:window-title #:window-focused-p
-           #:fullscreen-p #:mouse-captured-p #:set-cursor #:clipboard
+           #:fullscreen-p #:resize-window #:mouse-captured-p #:set-cursor #:clipboard
            #:elapsed-time #:frame-time #:frame-count #:fps
-           #:save-screenshot
-           #:no-sdl)
+           #:save-screenshot #:keep-picture
+           #:no-sdl #:no-opengl)
   ;; Drawing without a window
   (:export #:with-image #:make-offscreen-window #:frame)
+  ;; A loop of one's own
+  (:export #:open-window #:window-events #:post-event #:begin-drawing #:with-drawing #:show-window #:window-image
+           #:window-information
+           #:sound-output #:open-sound-output #:sound-output-rate #:sound-output-device #:queue-samples
+           #:queued-samples #:clear-samples #:close-sound-output)
   ;; Input
   (:export #:key-down-p #:key-pressed-p #:key-released-p #:typed-text
            #:mouse-x #:mouse-y #:mouse-dx #:mouse-dy #:mouse-wheel
@@ -50,7 +55,7 @@
            #:copy-image #:crop-image #:flip-image #:resize-image #:map-image #:blit
            #:draw-image)
   ;; Text
-  (:export #:font #:load-font #:bad-font #:*font* #:*mono-font*
+  (:export #:font #:load-font #:font-covers-p #:bad-font #:*font* #:*mono-font*
            #:draw-text #:measure-text #:text-width #:line-height #:wrap-text)
   ;; Space
   (:export #:vec3 #:vec3-x #:vec3-y #:vec3-z #:v+ #:v- #:v* #:v-dot #:v-cross #:v-length

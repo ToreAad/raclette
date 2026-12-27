@@ -26,7 +26,7 @@ look at the pictures.
 
 - Plain Lisp. A function before a macro, a list or structure before a class, and nothing for the
   sake of a future need. No new dependencies.
-- Foreign functions are called only in `sdl.lisp`, `gl.lisp` and `web/`, take no structures and call
+- Foreign functions are called only in `sdl.lisp`, `gl.lisp`, `own-loop.lisp` and `web/`, take no structures and call
   nothing back.
 - Public functions take any real number and turn it into a single float at the door.
 - Everything exported has a docstring that says what it does for the caller, in plain English
