@@ -37,6 +37,8 @@ stdenv.mkDerivation {
     export EM_CACHE=$TMPDIR/emcache
     cp -r ${emscripten}/share/emscripten/cache $EM_CACHE
     chmod -R u+w $EM_CACHE
+    # As ECL itself is compiled: see ecl-wasm.nix.
+    export EMCC_CFLAGS="-sSUPPORT_LONGJMP=wasm"
 
     ${lib.optionalString (system != null) "cp -r ${src} ${directory}; chmod -R u+w ${directory}"}
     mkdir objects page

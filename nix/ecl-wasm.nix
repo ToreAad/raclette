@@ -13,6 +13,12 @@ stdenv.mkDerivation {
 
   nativeBuildInputs = [ emscripten ecl gnum4 python3 which ];
 
+  # The garbage collector asks for the exceptions that go through JavaScript, which
+  # do not go with those of WebAssembly (EMCC_CFLAGS below).
+  postPatch = ''
+    grep -rl -e -fexceptions src/bdwgc | xargs sed -i 's/-fexceptions/-fwasm-exceptions/g'
+  '';
+
   # Emscripten writes its system libraries to a cache; start from the one
   # nixpkgs ships, in a writable copy.
   configurePhase = ''
@@ -27,6 +33,9 @@ stdenv.mkDerivation {
     # The garbage collector finds Lisp objects on the stack only if the
     # linker spills pointers there; that pass needs the functions' names.
     export LDFLAGS="--profiling-funcs"
+    # Lisp's non-local exits are C's setjmp and longjmp. Without this each call that
+    # may meet one goes out to JavaScript and in again, which was 40 % of a busy page.
+    export EMCC_CFLAGS="-sSUPPORT_LONGJMP=wasm"
     emconfigure ./configure \
       --host=wasm32-unknown-emscripten --build=${stdenv.buildPlatform.config} \
       --with-cross-config=$PWD/src/util/wasm32-unknown-emscripten.cross_config \

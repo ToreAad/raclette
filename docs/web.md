@@ -78,6 +78,7 @@ neither Nix nor a compiler.
 - **Your system may depend on raclette and on systems in its own ASD file,** and nothing else. Of ASDF and UIOP there are only the two
   functions above. `#+emscripten` marks what is only for the page, and `#+sbcl` what is not for it.
 - **There is no sound before the first click or key.** Browsers do not allow it.
+- **The browser must know WebAssembly's exceptions**, as Chrome 95, Firefox 100, Safari 15.2 and later do.
 - **Shaders** are GLSL ES 3.00, which is stricter: write `2.0`, not `2`, where a float is meant.
 - **Fixnums have 30 bits,** as WebAssembly here has words of 32.
 
