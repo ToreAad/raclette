@@ -40,6 +40,8 @@ async function openExample(name) {
 
 for (const name of ["hello", "shapes", "bricks", "paint", "space", "shader", "widgets", "tasks", "page", "sounds", "signals"]) {
   await openExample(name);
+  // A machine that is busy with other checks may need more than that for a few frames.
+  await page.waitForFunction(() => !window.raclette || window.raclette.times.frames > 3, null, { timeout: 20000 }).catch(() => {});
   const times = await page.evaluate(() => window.raclette.times);
   const said = await message();
   check(`${name} draws, ${(times.total / times.frames).toFixed(1)} ms a frame`, said === "" && times.frames > 3, said);

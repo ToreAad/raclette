@@ -99,7 +99,9 @@ functions of OpenGL under the same names. There `define-foreign` compiles a call
   files need its macros. So a macro is expanded here, where `#+emscripten` does not hold when it is read.
 - **Declarations matter more than in SBCL.** ECL believes them only at safety 0, and without them makes
   objects of floats and of integers over 30 bits. So places in vectors are of the type `index`,
-  ids have 29 bits there, and `with-geometry` puts its code in line.
+  ids have 29 bits there, and `with-geometry` puts its code in line. What a `let` computes becomes an
+  object even when the variable's type is declared, but what `setf` puts in it does not, so the loops
+  over samples in `sound.lisp` set variables made before.
 
 ## Lifetimes
 
