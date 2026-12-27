@@ -1,0 +1,37 @@
+#+TITLE: 013 Drag and drop between widgets
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: User interface
+:DEPENDS: 007
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Any Lisp object can be dragged from one widget and dropped on another.
+
+* Scope
+- =drag-source= and =drop-target= around the last widget
+- A picture of what is dragged
+
+* Acceptance criteria
+- A list whose rows can be put in another order, in =ui:demo=
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/imgui/imgui.cpp, "Drag and Drop"
+
+* Results
+Done on 2026-12-26.
+
+- =src/ui/drag.lisp= has =drag-source= and =drop-target=. Each is about the last widget, also if that is text or
+  a picture. The object is any Lisp object, and =:test= of the target says if it is wanted.
+- The body of =drag-source= makes what follows the mouse; without one it is the object as text.
+- =:side= gives =:before= or =:after=, and draws a line there, for lists whose order can be changed.
+- Escape calls it off, and letting go of a widget over itself is not a click.
+- =ui:demo= has a section with planets to put in order and to drop on a button. The tests
+  =rows-can-be-put-in-another-order= and =only-what-passes-the-test-is-dropped= use it with the mouse.
+
+Left out: a list does not scroll when something is held at its edge, though the wheel works
+meanwhile; and nothing can be dragged with the keyboard.

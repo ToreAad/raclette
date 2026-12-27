@@ -1,0 +1,73 @@
+#+TITLE: 024 Put right what a review of the code found
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Foundation
+:DEPENDS: 002 004 006 009
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+The code says one thing in one place, each layer knows only what is its to know, and a window
+in memory can be drawn while another is open without the two meeting.
+
+* Scope
+- What lasts between frames belongs to a window: the atlas, the user interface, the layout
+- Work for =call-in-window= is done by the window on the desktop alone
+- Screenshots are taken by the window, between drawing and showing
+- =sdl.lisp= has what is SDL's, =gl.lisp= what is OpenGL's; shaders are defined with the draw list
+- The numbers of SDL and OpenGL have names
+- =raclette.ui= and =raclette.layout= import the internals they use, and none of them is the
+  layout of a vertex
+- Four defects: lines without a camera in software, places evaluated twice, =path-curve= on an
+  empty path, and what a canvas's pixels are while a window is open
+- What said one thing and did another: an argument that was ignored, a name that promised a
+  boolean, a comment about tests that are not there
+- Ids of parts by keyword, one helper where the same lines stood three or five times, no line
+  over 130 characters
+
+* Acceptance criteria
+- =just test=, =just lint= and =tests/gl.lisp= pass
+- No =rl::= in =src/ui= or =src/layout.lisp=
+- No test of a window in memory calls =reset-ui= to get a clean start
+- The pictures in =docs/images= are as they were
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- =design.md=, "What a window keeps"
+
+* Results
+Done on 2026-12-26.
+
+- *Windows.* =window.lisp= has =keep-by-window= and =call-with-kept=: a library names a
+  variable, and each window in memory has its own value of it, bound for the frame. The window
+  on the desktop uses the global values, so =load-layout= before =run= and questions from a REPL
+  work as before. =*ui*=, and the layout's =*memories*= and =*top*=, are kept so. Each window
+  has an atlas; a font's glyphs are noted in the atlas, its widths in a synchronized table; the
+  scratch vector of =path-normals= is in the draw list. =*open*= is the window itself, and only
+  it does jobs and plays sound.
+- *Backends.* =backend-present= became =backend-draw= and =backend-show=. =sdl.lisp= took the
+  =desktop= structure, opening and closing, events, clipboard, cursors and sound from =gl.lisp=.
+  =shader=, =make-shader=, =shader-error= and =with-shader= are in =draw-list.lisp=, and the slot of
+  the state is typed. =define-constants= in =base.lisp= names the numbers.
+- *Shared internals.* =package.lisp= interns them once and the two packages import them:
+  =current-clip=, =vertex-count=, =move-vertices=, =reserve-rectangle=, =set-rectangle=, =glide=,
+  =+wheel-step+= and the like.
+- *Defects.* =render-software= draws lines without a projection, and without a depth buffer
+  then. =place-parts= in =ui/core.lisp= evaluates the forms of a place once, for
+  =define-place-widget=, =menu-toggle=, and the =:open= and =:sort= of =window=, =tab= and =table=.
+  =path-curve= says what is missing. =make-canvas= and =docs/drawing.md= say where a canvas's
+  picture is while a window is open.
+- *Names.* =segments-intersect-p= is =segment-intersection=, since it returns a point. The state's
+  =matrix= is =projection=. =color-field= no longer takes a =:width= it ignored. A row of tabs is a
+  structure. =bad-image= is in =image.lisp= and =small-vector= in =base.lisp=.
+- *Checks.* =just check= passes. Of the 481 checks of the tests, 12 are new: lines without a camera, a curve without a
+  start, places evaluated once, two windows with a user interface each, and jobs that wait for
+  the desktop. =tests/gl.lisp= passes. Of the pictures, =tasks.png= differs in one pixel by one
+  step of one colour, since its glyphs are now at other places in an atlas of its own;
+  =workbench.png= differs from run to run, as it did before.
+
+Left as they were: =*voices*= is still one list for all windows, since there is one sound
+device, and =*style*= is one for all, since it is what a program sets and not what a frame
+remembers.

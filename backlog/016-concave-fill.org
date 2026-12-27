@@ -1,0 +1,32 @@
+#+TITLE: 016 Fill any path
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Drawing
+:DEPENDS: 002
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+=fill-path= fills only convex shapes.
+
+* Scope
+- Triangles for paths with dents
+
+* Acceptance criteria
+- A star and a letter-like shape are filled in the shapes example
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/imgui/imgui_draw.cpp, "AddConcavePolyFilled"
+
+* Results
+Done on 2026-12-27.
+
+- =fill-path= fills any path that does not cross itself, whichever way round it goes. If triangles from
+  the first point cover it, they are used as before. If not, =cut-ears= in =src/shapes.lisp= finds
+  others, by cutting off corners. That takes time by the square of the number of points.
+- A hole can be made by going in to it, round it the other way, and back out along the same line.
+- A path that crosses itself is filled somehow, without an error.
+- The shapes example has a star, a lambda and a wave. The test is =paths-with-dents-are-filled=.

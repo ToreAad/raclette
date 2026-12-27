@@ -1,0 +1,29 @@
+#+TITLE: 004 Windows with SDL3 and OpenGL
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Foundation
+:DEPENDS: 002
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+A real window with as little foreign code as possible.
+
+* Scope
+- SDL3 opened when the first window is
+- OpenGL 3.3 through SDL
+- Images as caches on the card
+- Restarts for errors in a frame
+
+* Acceptance criteria
+- Windows open, close and open again in one Lisp
+- OpenGL draws what the software renderer draws
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/raylib/src/platforms/rcore_desktop_sdl.c
+
+* Results
+=src/sdl.lisp=, =src/gl.lisp=, =src/window.lisp=. =tests/gl.lisp= draws the examples both ways on Mesa; they differ in less than 2 % of the pixels. Canvases are read back when the window closes, so they outlive it.

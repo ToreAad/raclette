@@ -1,0 +1,25 @@
+#+TITLE: 021 OGG, FLAC or MP3
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: More of the originals
+:DEPENDS: 005
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Music is large as WAV.
+
+* Scope
+- Choose one format and write a reader for it, or decide that WAV is enough
+
+* Acceptance criteria
+- A long piece plays while a game runs
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/raylib/src/external/stb_vorbis.c
+
+* Results
+Not started.

@@ -1,0 +1,27 @@
+#+TITLE: 003 Read and write PNG, read TrueType
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Foundation
+:DEPENDS: 001
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Images and fonts without a library for them.
+
+* Scope
+- Inflate and deflate
+- All kinds of PNG
+- TrueType outlines, kerning left out, and an atlas of glyphs
+
+* Acceptance criteria
+- PNG files decode to the same pixels as with ImageMagick
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- RFC 1950 and 1951, the PNG and OpenType specifications
+
+* Results
+=src/deflate.lisp=, =src/png.lisp=, =src/truetype.lisp=, =src/font.lisp=. On 2026-12-26, 412 PNG files, most of them raylib's, gave the same pixels as ImageMagick 7, among them interlaced, 16 bit, palette and grey ones.

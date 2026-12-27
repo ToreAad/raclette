@@ -1,0 +1,912 @@
+(defpackage #:raclette-tests
+  (:use #:cl #:fiveam)
+  (:local-nicknames (#:rl #:raclette) (#:ui #:raclette.ui) (#:lay #:raclette.layout)
+                    (#:workbench #:raclette-examples.workbench)))
+(in-package #:raclette-tests)
+
+(def-suite raclette)
+(def-suite drawing :in raclette)
+(def-suite interface :in raclette)
+(def-suite boxes :in raclette)
+
+(defun near (a b &optional (tolerance 0.01)) (<= (abs (- a b)) tolerance))
+
+(defun near-color (a b &optional (tolerance 2))
+  (loop for shift in '(0 8 16 24) always (<= (abs (- (ldb (byte 8 shift) a) (ldb (byte 8 shift) b))) tolerance)))
+
+(defun round-trip (octets)
+  (let ((octets (coerce octets '(simple-array (unsigned-byte 8) (*)))))
+    (equalp octets (rl::inflate (rl::deflate octets) (length octets)))))
+
+;;; Drawing
+
+(in-suite drawing)
+
+(test deflate-round-trip
+  (is (round-trip #()))
+  (is (round-trip #(1)))
+  (is (round-trip (make-array 100000 :initial-element 7)))
+  (is (round-trip (let ((state (sb-ext:seed-random-state 1))) (loop repeat 70000 collect (random 256 state)))))
+  (is (round-trip (loop for i below 50000 collect (mod (* i (floor i 7)) 256)))))
+
+(test png-round-trip
+  (uiop:with-temporary-file (:pathname path :type "png")
+    (let ((image (rl:generate-image 37 21 (lambda (x y) (rl:rgba (* 6 x) (* 12 y) (mod (* x y) 256) (- 255 x))))))
+      (rl:save-image image path)
+      (is (equalp (rl:image-pixels image) (rl:image-pixels (rl:load-image path)))))))
+
+(test damaged-png-is-an-error
+  (uiop:with-temporary-file (:stream out :pathname path :type "png" :element-type '(unsigned-byte 8))
+    (write-sequence #(137 80 78 71 13 10 26 10 0 0 0 13 73 72 68 82 0 0) out)
+    (finish-output out)
+    (signals error (rl:load-image path))))
+
+(test rectangle-covers-its-pixels
+  (let ((image (rl:with-image (20 20) (rl:clear rl:+white+) (rl:draw-rectangle 5 5 10 10 rl:+red+))))
+    (is (= rl:+red+ (rl:pixel image 10 10)))
+    (is (= rl:+red+ (rl:pixel image 6 6)))
+    (is (= rl:+white+ (rl:pixel image 2 2)))
+    (is (= rl:+white+ (rl:pixel image 17 10)))))
+
+(defun ink-area (draw)
+  "How many pixels DRAW covers with black, on white, counting those half covered as halves."
+  (let ((image (rl:with-image (100 100) (rl:clear rl:+white+) (funcall draw))))
+    (values (/ (loop for pixel across (rl:image-pixels image) sum (- 255 (rl:red pixel))) 255.0) image)))
+
+(test paths-with-dents-are-filled
+  (flet ((area (points)
+           (abs (/ (loop for ((x0 y0) (x1 y1)) on (append points (list (first points))) while x1 sum (- (* x0 y1) (* x1 y0))) 2)))
+         (fill-points (points)
+           (ink-area (lambda ()
+                       (rl:path-begin)
+                       (loop for (x y) in points do (rl:path-to x y))
+                       (rl:fill-path rl:+black+)))))
+    (let ((star (loop for i below 10 for angle = (rl:radians (* 36 i)) for radius = (if (evenp i) 40 17)
+                      collect (list (+ 50 (* radius (cos angle))) (+ 50 (* radius (sin angle))))))
+          (comb '((10 10) (90 10) (90 80) (70 80) (70 30) (60 30) (60 80) (40 80) (40 30) (30 30) (30 80) (10 80)))
+          ;; Round the outside, in to the hole, round that the other way, and back out.
+          (frame '((10 10) (90 10) (90 90) (10 90) (10 10) (30 30) (30 70) (70 70) (70 30) (30 30))))
+      (dolist (points (list star comb frame))
+        ;; Either way round, and from any point.
+        (dolist (points (list points (reverse points) (append (nthcdr 3 points) (subseq points 0 3))))
+          (is (near (area points) (fill-points points) (* 0.03 (area points))))))
+      (is (= rl:+white+ (rl:pixel (nth-value 1 (fill-points comb)) 65 60)))
+      (is (= rl:+white+ (rl:pixel (nth-value 1 (fill-points frame)) 50 50))))
+    ;; One that crosses itself is filled somehow, and comes to an end.
+    (finishes (fill-points '((10 10) (90 90) (90 10) (10 90) (50 0))))))
+
+(test round-corners-are-round
+  (flet ((area (radius outline)
+           (ink-area (lambda () (rl:draw-rectangle 10 20 80 50 rl:+black+ :radius radius :outline outline))))
+         (full (width height radius) (- (* width height) (* (- 4 pi) radius radius))))
+    (is (near (full 80 50 12) (area 12 nil) 12))
+    (is (near (full 80 50 25) (area 99 nil) 20) "A radius that is too large is made as large as there is room for.")
+    (is (near (- (full 80 50 12) (full 72 42 8)) (area 12 4) 12))
+    (is (near (- (full 80 50 6) (* 60 30)) (area 6 10) 12) "Inside a line thicker than the radius, the corners are sharp.")
+    ;; With the same radius given for each corner it goes another way, to the same end.
+    (is (near (area '(12 12 12 12) nil) (area 12 nil) 6))
+    (is (near (area '(12 12 12 12) 4) (area 12 4) 6)))
+  (is (near (* pi 900) (ink-area (lambda () (rl:draw-circle 50 50 30 rl:+black+))) 40)))
+
+(test alpha-blends
+  (let ((image (rl:with-image (8 8) (rl:clear rl:+black+) (rl:draw-rectangle 0 0 8 8 #xFFFFFF80))))
+    (is (near-color #x808080FF (rl:pixel image 4 4)))))
+
+(test clip-and-transform
+  (let ((image (rl:with-image (40 40)
+                 (rl:clear rl:+white+)
+                 (rl:with-clip (0 0 20 40) (rl:draw-rectangle 0 0 40 40 rl:+blue+))
+                 (rl:with-transform (:x 30 :y 30 :scale 2) (rl:draw-rectangle -3 -3 6 6 rl:+red+)))))
+    (is (= rl:+blue+ (rl:pixel image 10 10)))
+    (is (= rl:+white+ (rl:pixel image 30 10)))
+    (is (= rl:+red+ (rl:pixel image 34 34)))))
+
+(test text-has-size-and-ink
+  (is (plusp (rl:text-width "Hello")))
+  (is (< (rl:text-width "Hello" :size 10) (rl:text-width "Hello" :size 20)))
+  (is (near (rl:text-width "iii" :font rl:*mono-font*) (rl:text-width "WWW" :font rl:*mono-font*)))
+  (let ((image (rl:with-image (60 30) (rl:clear rl:+white+) (rl:draw-text "Hi" 4 4 rl:+black+))))
+    (is (plusp (count-if (lambda (pixel) (< (rl:red pixel) 80)) (rl:image-pixels image))))))
+
+(test outlines-cover-their-area
+  (flet ((area (&rest points)
+           (let ((lines (loop for ((x0 y0) (x1 y1)) on (append points (list (first points))) while x1 collect (list x0 y0 x1 y1))))
+             (/ (reduce #'+ (rl::fill-outline lines 24 24)) 255.0)))
+         (shoelace (&rest points)
+           (abs (/ (loop for ((x0 y0) (x1 y1)) on (append points (list (first points))) while x1 sum (- (* x0 y1) (* x1 y0))) 2))))
+    (is (near 25 (area '(2 2) '(7 2) '(7 7) '(2 7))))
+    (is (near 6.25 (area '(2.25 2.25) '(4.75 2.25) '(4.75 4.75) '(2.25 4.75)) 0.05))
+    ;; Flat, steep, thin, and either way round.
+    (dolist (points '(((1 1) (20.5 3.25) (4.75 18)) ((4.75 18) (20.5 3.25) (1 1)) ((0 0) (22 0.7) (22 1.1))
+                      ((3 0.2) (3.4 21) (2.9 22)) ((11 0) (22 11) (11 22) (0 11)) ((0 5) (22 5.5) (0 6))))
+      (is (near (apply #'shoelace points) (apply #'area points) 0.2)))))
+
+(test wrapped-lines-fit
+  (let* ((text "The quick brown fox jumps over the lazy dog and runs away") (lines (rl:wrap-text text 120 :size 16)))
+    (is (> (length lines) 2))
+    (is (every (lambda (line) (<= (rl:text-width line :size 16) 121)) lines))
+    (is (string= text (format nil "~{~A~^ ~}" lines)))))
+
+(test depth-hides-what-is-behind
+  (let* ((camera (rl:make-camera :position (rl:vec3 0 0 10) :target (rl:vec3 0 0 0)))
+         (image (rl:with-image (100 100)
+                  (rl:clear rl:+white+)
+                  (rl:with-camera-3d (camera)
+                    (rl:draw-cube (rl:vec3 0 0 2) 1 1 1 rl:+red+)
+                    (rl:draw-cube (rl:vec3 0 0 -2) 3 3 1 rl:+blue+)))))
+    (is (> (rl:red (rl:pixel image 50 50)) (rl:blue (rl:pixel image 50 50))))
+    (is (= rl:+white+ (rl:pixel image 2 2)))))
+
+(test lines-in-space-need-no-camera
+  (let ((image (rl:with-image (40 40) (rl:clear rl:+white+) (rl:draw-line-3d (rl:vec3 5 20 0) (rl:vec3 35 20 0) rl:+red+))))
+    (is (= rl:+red+ (rl:pixel image 20 20)))
+    (is (= rl:+white+ (rl:pixel image 20 10)))))
+
+(test a-curve-goes-on-from-a-point
+  (signals error (rl:with-image (10 10) (rl:path-begin) (rl:path-curve 1 1 2 2 3 3) (rl:stroke-path rl:+red+)))
+  (finishes (rl:with-image (10 10) (rl:path-begin) (rl:path-to 0 0) (rl:path-curve 1 1 2 2 3 3) (rl:stroke-path rl:+red+))))
+
+(test geometry
+  (is (every #'= '(5 5) (multiple-value-list (rl:segment-intersection 0 0 10 10 0 10 10 0))))
+  (is (null (rl:segment-intersection 0 0 10 0 0 5 10 5)))
+  (is (rl:rectangles-overlap-p 0 0 10 10 5 5 10 10))
+  (is (not (rl:rectangles-overlap-p 0 0 10 10 11 0 5 5)))
+  (is (rl:circle-overlaps-rectangle-p 12 5 3 0 0 10 10))
+  (is (not (rl:circle-overlaps-rectangle-p 14 5 3 0 0 10 10)))
+  (is (near 5 (rl:lerp 0 10 0.5)))
+  (is (near 0 (rl:vec3-x (rl:transform-point (rl:mat4* (rl:mat4-invert (rl:mat4-translate 3 4 5)) (rl:mat4-translate 3 4 5))
+                                             (rl:vec3 0 0 0))))))
+
+(defvar *window*)
+(defvar *body*)
+(defun body () (funcall *body*))
+
+(defun frames (&rest events)
+  "Send each of EVENTS, lists of events, in a frame of its own."
+  (dolist (each (or events '(()))) (apply #'rl:frame *window* 'body each)))
+
+(defmacro with-frames ((&optional (width 400) (height 300)) body &body steps)
+  "Run STEPS with an offscreen window whose frames are drawn by the form BODY."
+  `(let ((*window* (rl:make-offscreen-window ,width ,height)) (*body* (lambda () (rl:clear rl:+black+) ,body)))
+     (frames () () ())
+     ,@steps))
+
+(defmacro in-frame (&body forms)
+  "Draw a frame and return what FORMS do at its end. What a user interface and a
+layout remember belongs to the window, so that is where to ask for it."
+  `(let ((values '()))
+     (rl:frame *window* (lambda () (body) (setf values (multiple-value-list (progn ,@forms)))))
+     (values-list values)))
+
+(test input-lasts-one-frame
+  (let ((pressed 0) (down 0))
+    (with-frames () (progn (when (rl:key-pressed-p :a) (incf pressed)) (when (rl:key-down-p :a) (incf down)))
+      (frames '((:key-down :a)) () () '((:key-up :a)) ())
+      (is (= 1 pressed))
+      (is (= 3 down)))))
+
+(test events-of-the-desktop-are-known
+  (with-frames () nil
+    (finishes (frames '((:resize 500 300 1.0) (:focus) (:exposed) (:mouse-move 5 5 1 1) (:mouse-down :left 2) (:mouse-up :left)
+                        (:wheel 0 1) (:key-down :a) (:key-down :a t) (:key-up :a) (:text "a") (:drop-file "/a")
+                        (:gamepad-added 4) (:gamepad-down 4 :south) (:gamepad-up 4 :south) (:gamepad-axis 4 :left-x 0.5)
+                        (:gamepad-removed 4) (:focus-lost) (:close))))))
+
+(test mistyped-events-are-errors
+  (signals error (with-frames () nil (frames '((:mouse-wheel 0 1))))))
+
+(test jobs-wait-for-the-window-on-the-desktop
+  (let ((ran nil))
+    (rl:call-in-window (lambda () (setf ran t)))
+    (unwind-protect (progn (rl:with-image (10 10) (rl:clear rl:+black+))
+                           (is (not ran) "A frame in memory ran what was meant for the window on the desktop."))
+      (setf rl::*jobs* '()))))
+
+(test errors-leave-the-window-usable
+  (let ((fail t))
+    (with-frames () (when fail (rl:with-clip (0 0 10 10) (rl:with-transform (:x 5) (setf fail :now)))) (is (eq fail :now)))
+    (setf fail nil)
+    (with-frames () (when fail (error "no"))
+      (setf fail t)
+      (handler-bind ((error (lambda (condition) (declare (ignore condition)) (invoke-restart 'rl:skip-frame)))) (frames ()))
+      (setf fail nil)
+      (finishes (frames ())))))
+
+;;; Interface
+
+(in-suite interface)
+
+(defun click-at (x y)
+  (frames `((:mouse-move ,x ,y)) '((:mouse-down :left)) '((:mouse-up :left)) ()))
+
+(defmacro where (place)
+  "Remember where the last widget is, in PLACE: (x y), its middle."
+  `(multiple-value-bind (x y width height) (ui:item-rectangle)
+     (setf ,place (list (round (+ x (/ width 2))) (round (+ y (/ height 2)))))))
+
+(test button-answers-once
+  (let ((clicks 0) at)
+    (with-frames () (ui:with-ui () (ui:window ("w" :x 10 :y 10) (when (ui:button "Press") (incf clicks)) (where at)))
+      (apply #'click-at at)
+      (is (= 1 clicks))
+      (click-at 390 290)
+      (is (= 1 clicks))
+      ;; Released elsewhere, it does not count.
+      (frames (list (list* :mouse-move at)) '((:mouse-down :left)) '((:mouse-move 390 290)) '((:mouse-up :left)))
+      (is (= 1 clicks)))))
+
+(test disabled-does-nothing
+  (let ((clicks 0) at)
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 10 :y 10) (ui:with-disabled () (when (ui:button "Press") (incf clicks))) (where at)))
+      (apply #'click-at at)
+      (is (= 0 clicks)))))
+
+(test checkbox-changes-its-place
+  (let ((thing (list nil)) at)
+    (with-frames () (ui:with-ui () (ui:window ("w" :x 10 :y 10) (ui:checkbox "On" (first thing)) (where at)))
+      (apply #'click-at at)
+      (is (first thing))
+      (apply #'click-at at)
+      (is (not (first thing))))))
+
+(test places-are-evaluated-once
+  (let ((boxes (vector nil nil)) (i 0) (open (vector t t)) (j 0) at)
+    (with-frames ()
+        (ui:with-ui ()
+          (setf i 0 j 0)
+          (ui:window ("w" :x 10 :y 10 :open (aref open (1- (incf j))))
+            (ui:checkbox "On" (aref boxes (1- (incf i))))
+            (where at)))
+      (apply #'click-at at)
+      (is (equalp #(t nil) boxes))
+      (is (= 1 i))
+      (is (= 1 j)))))
+
+(test each-window-has-its-own-interface
+  (flet ((draw () (ui:with-ui () (ui:window ("w" :x 10 :y 10 :width 100 :height 80) (ui:text "Here")))))
+    (let ((one (rl:make-offscreen-window 300 200)) (two (rl:make-offscreen-window 300 200)) (clicks 0))
+      (dotimes (i 3) (rl:frame one #'draw))
+      ;; Had the second window known of the first one's, this would be the same window twice in a frame.
+      (finishes (rl:frame two #'draw))
+      ;; Moving the window in one leaves it where it was in the other.
+      (rl:frame one #'draw '(:mouse-move 60 20))
+      (rl:frame one #'draw '(:mouse-down :left))
+      (rl:frame one #'draw '(:mouse-move 160 120))
+      (rl:frame one #'draw '(:mouse-up :left))
+      (flet ((button () (ui:with-ui () (ui:window ("w") (when (ui:button "Press" :width :fill) (incf clicks))))))
+        (dolist (window (list one two))
+          (dolist (events '(((:mouse-move 60 55)) ((:mouse-down :left)) ((:mouse-up :left)) ()))
+            (apply #'rl:frame window #'button events))))
+      (is (= 1 clicks) "The button was clicked in ~D of two windows, of which one was moved away." clicks))))
+
+(test slider-follows-the-mouse
+  (let ((value 0) at)
+    (with-frames () (ui:with-ui () (ui:window ("w" :x 10 :y 10 :width 300 :height 100) (ui:slider "Value" value 0 100) (where at)))
+      (frames (list (list* :mouse-move at)) '((:mouse-down :left)) ())
+      (is (< 10 value 95))
+      (is (integerp value))
+      (frames '((:mouse-move 390 30)) '((:mouse-up :left)))
+      (is (= 100 value)))))
+
+(defun key (key &rest modifiers)
+  (frames (append (loop for m in modifiers collect (list :key-down m)) (list (list :key-down key))))
+  (frames (append (list (list :key-up key)) (loop for m in modifiers collect (list :key-up m)))))
+
+(test text-can-be-edited
+  (let ((text "abc") at (entered 0))
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 10 :y 10 :width 300 :height 100)
+            (ui:text-field nil text)
+            (when (ui:item-entered-p) (incf entered))
+            (where at)))
+      (apply #'click-at at)
+      (key :end)
+      (frames '((:text "dé")))
+      (is (string= "abcdé" text))
+      (key :backspace)
+      (is (string= "abcd" text))
+      (key :z :left-ctrl)
+      (is (string/= "abcd" text))
+      (key :a :left-ctrl)
+      (frames '((:text "new")))
+      (is (string= "new" text))
+      (key :return)
+      (is (= 1 entered)))))
+
+(test combo-chooses
+  (let ((value :b) at choices)
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 10 :y 10 :width 300 :height 100)
+            (ui:combo nil value '(:a :b :c) :key (lambda (x) (push x choices) (string x)))
+            (where at)))
+      (apply #'click-at at)
+      (frames () ())
+      ;; The first choice is a little below the field.
+      (click-at (first at) (+ (second at) 34))
+      (is (eq :a value))
+      (is (subsetp '(:a :b :c) choices)))))
+
+(test menus-and-popups
+  (let ((chosen nil) menu item)
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:main-menu-bar ()
+            (ui:menu ("File")
+              (when (ui:menu-item "Open") (setf chosen :open)) (where item))
+            (where menu)))
+      (is (null item))
+      (apply #'click-at menu)
+      (is (not (null item)))
+      (apply #'click-at item)
+      (is (eq :open chosen))
+      (setf item nil)
+      (frames () ())
+      (is (null item) "The menu closes after a choice."))))
+
+(test dock-keeps-its-tree
+  (with-frames (800 600)
+      (ui:with-ui ()
+        (ui:dock-space :layout '(:row 0.3 ("a") (:column 0.5 ("b" "c") ("d"))))
+        (dolist (name '("a" "b" "c" "d")) (ui:window (name) (ui:text name))))
+    (is (equal '(:row 0.3 ("a") (:column 0.5 ("b" "c") ("d"))) (in-frame (ui:dock-layout))))
+    ;; Drag what is between a and the rest.
+    (frames '((:mouse-move 240 300)) '((:mouse-down :left)) '((:mouse-move 400 300)) '((:mouse-up :left)))
+    (is (near 0.5 (second (in-frame (ui:dock-layout))) 0.02))
+    (uiop:with-temporary-file (:pathname path)
+      (let ((before (in-frame (ui:save-layout path) (ui:dock-layout))))
+        (in-frame (ui:reset-ui) (ui:load-layout path))
+        (frames ())
+        (is (equal before (in-frame (ui:dock-layout))))))))
+
+(test same-window-twice-is-an-error
+  (signals error
+    (with-frames () (ui:with-ui () (ui:window ("w")) (ui:window ("w"))) t)))
+
+(test long-lists-draw-only-what-is-seen
+  (let ((seen 0))
+    (with-frames ()
+        (ui:with-ui ()
+          (setf seen 0)
+          (ui:window ("w" :x 0 :y 0 :width 200 :height 200) (ui:do-visible (i 1000000) (incf seen) (ui:text "~D" i))))
+      (is (< 3 seen 40)))))
+
+(test rows-are-sorted
+  (is (equal '((1 "b") (2 "a")) (ui:sort-rows '((2 "a") (1 "b")) '(0 . :up) #'first #'second)))
+  (is (equal '((2 "a") (1 "b")) (ui:sort-rows '((2 "a") (1 "b")) nil #'first #'second))))
+
+;;; The keyboard alone
+
+(defun inside (&rest labels)
+  "The id of the widget in the window LABELS begins with, inside what the rest name."
+  (let ((id (raclette.ui::window-id (first labels)))) (dolist (label (rest labels) id) (setf id (ui:make-id label id)))))
+
+(defun keyboard-at () (in-frame (raclette.ui::ui-keyboard raclette.ui::*ui*)))
+
+(defun tab-to (&rest labels)
+  "Press Tab until the keyboard is at the widget that LABELS lead to; return true if it gets there."
+  (loop with id = (apply #'inside labels)
+        repeat 150 thereis (eql id (keyboard-at))
+        do (key :tab)))
+
+(test the-demo-needs-no-mouse
+  (let ((demo (raclette.ui::make-demo)) (style ui:*style*) (top "raclette.ui demo"))
+    (flet ((now (slot) (slot-value demo (find-symbol (string slot) '#:raclette.ui)))
+           (keys (&rest keys) (dolist (key keys) (key key) (frames () ())))
+           (open-section (name) (is (tab-to top name)) (key :return) (frames ())))
+      (unwind-protect
+           (with-frames (300 240) (ui:with-ui () (ui:demo demo))
+             ;; The menu bar, and back
+             (keys :left-alt :down :down :return)
+             (is (eq ui:*light-style* ui:*style*))
+             (is (null (in-frame (ui:wants-keyboard-p))))
+             ;; Buttons and choices
+             (is (tab-to top "Buttons and choices" "Button"))
+             (keys :space :right :return)
+             (is (= 2 (now :clicks)))
+             (is (tab-to top "Buttons and choices" "Checkbox"))
+             (keys :space :right :space)
+             (is (and (not (now :on)) (now :off)))
+             (keys :down :return)
+             (is (member (now :size) '(:small :medium :large)))
+             (is (tab-to top "Buttons and choices" "Small"))
+             (keys :space)
+             (is (eq :small (now :size)))
+             (is (tab-to top "Buttons and choices" "Combo"))
+             (keys :return :down :down :return)
+             (is (equal "Clojure" (now :language)))
+             (is (eql (inside top "Buttons and choices" "Combo") (keyboard-at)) "The keyboard goes back to the combo.")
+             (keys :return :escape)
+             (is (eql (inside top "Buttons and choices" "Combo") (keyboard-at)))
+             (is (tab-to top "Buttons and choices" "List" "Common Lisp" "Common Lisp"))
+             (keys :down :return)
+             (is (equal "Scheme" (now :language)))
+             ;; Numbers
+             (open-section "Numbers")
+             (is (tab-to top "Numbers" "Whole numbers"))
+             (keys :right :right :left)
+             (is (= 13 (now :count)))
+             (keys :return)
+             (key :a :left-ctrl)
+             (frames '((:text "77")))
+             (keys :return)
+             (is (= 77 (now :count)))
+             (keys :right)
+             (is (= 78 (now :count)) "The keyboard goes back to the slider.")
+             (is (tab-to top "Numbers" '(:more "Buttons")))
+             (keys :space)
+             (is (= 4 (now :steps)))
+             ;; Fields and colours
+             (open-section "Text fields and colours")
+             (is (tab-to top "Text fields and colours" "Name"))
+             (frames '((:text "Grace")))
+             (is (equal "Grace" (now :name)))
+             (is (tab-to top "Text fields and colours" "Colour"))
+             (keys :return)
+             (key :a :left-ctrl)
+             (frames '((:text "102030")))
+             (is (= #x102030FF (now :color)))
+             (keys :escape :escape)
+             ;; Trees and tables
+             (open-section "Trees and lists")
+             (is (tab-to top "Trees and lists" "common-lisp" "defun"))
+             (keys :down :space)
+             (is (equal "defmacro" (now :chosen)))
+             (is (tab-to top "Trees and lists" "common-lisp" "conditions"))
+             (keys :right :down)
+             (is (eql (inside top "Trees and lists" "common-lisp" "conditions" "handler-case") (keyboard-at)))
+             (is (tab-to top "Trees and lists" "lines") "What scrolls can be scrolled.")
+             (open-section "Tables and tabs")
+             (is (tab-to top "Tables and tabs" "languages" "Clojure" :row))
+             (keys :up :return)
+             (is (equal "Scheme" (now :language)))
+             (is (tab-to top "Tables and tabs" "tabs" "Closable"))
+             (keys :delete)
+             (is (not (now :closable)))
+             ;; Popups
+             (open-section "Popups")
+             (is (tab-to top "Popups" "Menu"))
+             (keys :return :down :return)
+             (is (equal "copy" (now :dialog-answer)))
+             (keys :return :up :right :space)
+             (is (now :on) "Up from the first goes to the last, and right opens the menu in it.")
+             (is (tab-to top "Popups" "Dialog"))
+             (keys :return :right :return)
+             (is (equal "cancel" (now :dialog-answer)))
+             (is (eql (inside top "Popups" "Dialog") (keyboard-at)))
+             (is (tab-to top "Popups" "Click me with the right button"))
+             (key :f10 :left-shift)
+             (keys :return)
+             (is (= 0 (now :clicks)))
+             (keys :escape)
+             (is (null (keyboard-at))))
+        (setf ui:*style* style)))))
+
+(test arrows-in-the-menu-bar
+  (let ((chosen nil))
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:main-menu-bar ()
+            (ui:menu ("File") (when (ui:menu-item "Open") (setf chosen :open)))
+            (ui:menu ("Edit")
+              (ui:menu ("More") (when (ui:menu-item "Deep") (setf chosen :deep)))
+              (when (ui:menu-item "Cut") (setf chosen :cut))))
+          (ui:window ("w" :x 10 :y 60) (ui:button "Press")))
+      (key :tab)
+      (let ((before (keyboard-at)))
+        (flet ((keys (&rest keys) (dolist (key keys) (key key) (frames () ()))))
+          (keys :left-alt :down :right :down :return)
+          (is (eq :cut chosen))
+          (is (eql before (keyboard-at)) "After a choice the keyboard is where it was.")
+          (keys :left-alt :right :down :right :return)
+          (is (eq :deep chosen))
+          (keys :left-alt :right :down :right :left :left :return)
+          (is (eq :open chosen))
+          (keys :left-alt :left-alt)
+          (is (eql before (keyboard-at)))
+          ;; Alt with another key is not for the menu.
+          (key :x :left-alt)
+          (frames () ())
+          (is (eql before (keyboard-at))))))))
+
+(test ctrl-tab-goes-between-windows
+  (let ((pressed '()))
+    (with-frames (600 400)
+        (ui:with-ui ()
+          (ui:dock-space :layout '(:row 0.5 ("a" "b") ("c")))
+          (dolist (name '("a" "b" "c")) (ui:window (name) (when (ui:button "Press") (push name pressed)))))
+      (dotimes (i 3)
+        (key :tab :left-ctrl)
+        (frames () () ())
+        (key :space))
+      (is (equal '("a" "b" "c") (sort (copy-list pressed) #'string<)) "Pressed ~S." pressed)
+      (key :tab :left-ctrl :left-shift)
+      (frames () () ())
+      (key :space)
+      (is (equal (third pressed) (first pressed))))))
+
+(test arrows-scroll-long-lists
+  (let ((chosen nil) (removed '()))
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 10 :y 10 :width 200 :height 200)
+            (ui:button "Above")
+            (ui:child ("list" :height 100)
+              (ui:do-visible (i 1000 :height 20) (when (ui:selectable (format nil "~D" i) nil :height 20) (setf chosen i))))
+            (loop for name in '("x" "y" "z")
+                  unless (member name removed :test #'string=)
+                    do (when (ui:button name) (push name removed)) (ui:same-line))))
+      (key :tab)
+      (dotimes (i 60) (key :down))
+      (key :return)
+      (is (= 59 chosen))
+      ;; After two pages that line is gone, and the keyboard is at one that is in view.
+      (dotimes (i 2) (key :page-down) (dotimes (i 30) (frames ())))
+      (key :return)
+      (is (< 59 chosen 70))
+      ;; When what has the keyboard goes away, what is beside it takes over.
+      (is (tab-to "w" "y"))
+      (key :return)
+      (frames () ())
+      (is (keyboard-at)))))
+
+;;; Drag and drop
+
+(defun drag-to (from to)
+  "Drag with the mouse from the place FROM to the place TO, but do not let go."
+  (frames (list (list* :mouse-move from)) '((:mouse-down :left))
+          (list (list :mouse-move (+ 6 (first from)) (second from))) (list (list* :mouse-move to)) ()))
+
+(test rows-can-be-put-in-another-order
+  (let* ((demo (raclette.ui::make-demo)) (list "Drag and drop") (places '()) chosen)
+    (flet ((planets () (raclette.ui::demo-planets demo))
+           (drop () (frames '((:mouse-up :left)) ()))
+           (place (i &optional (dy 0)) (destructuring-bind (x y) (nth i places) (list x (+ y dy))))
+           (middle (stop) (list (round (+ 30 (raclette.ui::stop-x stop)))
+                                (round (+ (raclette.ui::stop-y stop) (/ (raclette.ui::stop-height stop) 2))))))
+      (with-frames (300 400)
+          (ui:with-ui ()
+            (ui:window ("w" :x 0 :y 0 :width 300 :height 400)
+              (raclette.ui::demo-dragging demo)))
+        (is (tab-to "w" list))
+        (key :return)
+        (setf places (in-frame (mapcar (lambda (name) (middle (raclette.ui::find-stop (inside "w" list name)))) (planets)))
+              chosen (in-frame (middle (raclette.ui::find-stop (inside "w" list "Chosen: defun")))))
+        ;; Mercury to below Earth
+        (drag-to (place 0) (place 2 5))
+        (is (equal "Mercury" (first (planets))) "Nothing moves before the button is let go.")
+        (drop)
+        (is (equal '("Venus" "Earth" "Mercury" "Mars" "Jupiter" "Saturn") (planets)))
+        ;; Saturn to above Venus
+        (drag-to (place 5) (place 0 -5))
+        (drop)
+        (is (equal '("Saturn" "Venus" "Earth" "Mercury" "Mars" "Jupiter") (planets)))
+        ;; Called off
+        (drag-to (place 5) (place 0 -5))
+        (key :escape)
+        (drop)
+        (is (equal "Saturn" (first (planets))))
+        ;; Onto the button
+        (drag-to (place 1) chosen)
+        (drop)
+        (is (equal "Venus" (raclette.ui::demo-chosen demo)))
+        (is (= 6 (length (planets))))))))
+
+(test only-what-passes-the-test-is-dropped
+  (let ((dropped '()) (clicks 0) text button target)
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 10 :y 10 :width 300 :height 200)
+            (ui:text "A number") (where text)
+            (ui:drag-source (42) (ui:text "Forty-two"))
+            (when (ui:button "A symbol") (incf clicks)) (where button)
+            (ui:drag-source (:symbol))
+            (ui:button "Target") (where target)
+            (ui:drop-target (object :test #'integerp) (push object dropped))))
+      (flet ((drop () (frames '((:mouse-up :left)) ())))
+        (drag-to button target) (drop)
+        (is (null dropped))
+        (drag-to text target) (drop)
+        (is (equal '(42) dropped))
+        ;; Back where it came from, it is no click; without moving, it is.
+        (drag-to button button) (drop)
+        (is (= 0 clicks))
+        (apply #'click-at button)
+        (is (= 1 clicks))
+        (drag-to text '(390 290)) (drop)
+        (is (equal '(42) dropped))))))
+
+;;; Selecting many
+
+(defmacro with-selection ((chosen places items &key (count 8)) &body steps)
+  "Run STEPS with a window of COUNT lines to select from, whose middles are in PLACES."
+  `(with-frames (300 400)
+       (ui:with-ui ()
+         (ui:window ("w" :x 0 :y 0 :width 300 :height 400)
+           (ui:multi-select ("list" ,chosen ,items)
+             (dotimes (i ,count)
+               (ui:selectable (format nil "~A" (elt ,items i)) (member (elt ,items i) ,chosen) :width 150)
+               (ui:select-item (elt ,items i))
+               (where (aref ,places i))))))
+     ,@steps))
+
+(defun click-with (place &rest modifiers)
+  (frames (cons (list* :mouse-move place) (loop for m in modifiers collect (list :key-down m)))
+          '((:mouse-down :left)) '((:mouse-up :left)) (loop for m in modifiers collect (list :key-up m)) ()))
+
+(test clicks-select-one-more-and-ranges
+  (let ((chosen '()) (places (make-array 8)) (items '(a b c d e f g h)))
+    (flet ((chosen-p (&rest wanted) (null (set-exclusive-or wanted chosen)))
+           (at (i) (aref places i)))
+      (with-selection (chosen places items)
+        (click-with (at 1))
+        (is (chosen-p 'b))
+        (click-with (at 4) :left-shift)
+        (is (chosen-p 'b 'c 'd 'e))
+        ;; The range still begins at the one clicked without Shift.
+        (click-with (at 0) :left-shift)
+        (is (chosen-p 'a 'b))
+        (click-with (at 6) #-darwin :left-ctrl #+darwin :left-super)
+        (is (chosen-p 'a 'b 'g))
+        (click-with (at 0) #-darwin :left-ctrl #+darwin :left-super)
+        (is (chosen-p 'b 'g))
+        (click-with (at 2) :left-shift #-darwin :left-ctrl #+darwin :left-super)
+        (is (chosen-p 'a 'b 'c 'g))
+        (click-with (at 5))
+        (is (chosen-p 'f))
+        ;; The keyboard does the same.
+        (is (tab-to "w" "list" "C"))
+        (key :space)
+        (is (chosen-p 'c))
+        (key :down) (key :down)
+        (key :space :left-shift)
+        (is (chosen-p 'c 'd 'e))))))
+
+(test a-box-selects-what-it-touches
+  (let ((chosen '()) (places (make-array 8)) (items '(a b c d e f g h)))
+    (flet ((chosen-p (&rest wanted) (null (set-exclusive-or wanted chosen)))
+           (beside (i) (list 250 (second (aref places i))))
+           (drop () (frames '((:mouse-up :left)) ())))
+      (with-selection (chosen places items)
+        ;; From the empty room beside the lines
+        (drag-to (beside 1) (aref places 3))
+        (is (chosen-p 'b 'c 'd) "It selects while it is drawn.")
+        (frames (list (list* :mouse-move (aref places 2))) ())
+        (is (chosen-p 'b 'c))
+        (drop)
+        (is (chosen-p 'b 'c))
+        ;; From a line, and with Ctrl it adds
+        (frames #-darwin '((:key-down :left-ctrl)) #+darwin '((:key-down :left-super)))
+        (drag-to (aref places 7) (aref places 6))
+        (drop)
+        (frames #-darwin '((:key-up :left-ctrl)) #+darwin '((:key-up :left-super)))
+        (is (chosen-p 'b 'c 'g 'h))
+        ;; Around nothing, it selects nothing
+        (drag-to (beside 1) (beside 3))
+        (drop)
+        (is (chosen-p))))))
+
+(test ranges-go-through-lines-that-are-not-drawn
+  (let ((chosen '()) top)
+    (with-frames (300 300)
+        (ui:with-ui ()
+          (ui:window ("w" :x 0 :y 0 :width 300 :height 300)
+            (ui:child ("list" :height 200)
+              (ui:with-style (:gap-y 5)
+                (ui:multi-select ("lines" chosen 10000)
+                  (ui:do-visible (i 10000 :height 20)
+                    (ui:selectable (format nil "~D" i) (member i chosen) :height 20 :width 150)
+                    (ui:select-item i)
+                    (when (= i 0) (where top))))))))
+      (let ((x (first top)) (y (second top)))
+        (click-with (list x y))
+        (is (equal '(0) chosen))
+        (frames (list (list :mouse-move x y) '(:wheel 0 -50)))
+        (dotimes (i 90) (frames ()))
+        (click-with (list x y) :left-shift)
+        (is (< 100 (length chosen) 130))
+        (is (equal chosen (loop for i below (length chosen) collect i)))
+        ;; A box held beyond the edge scrolls, and what has gone out of view stays in it.
+        (let ((first (car (last chosen))))
+          (drag-to (list x y) (list x 290))
+          (dotimes (i 120) (frames ()))
+          (frames '((:mouse-up :left)) ())
+          (is (< 20 (length chosen)))
+          (is (member first chosen))
+          (is (equal chosen (loop for i from (first chosen) repeat (length chosen) collect i))))))))
+
+(test rows-are-selected-too
+  (let ((chosen '()) (places (make-hash-table)))
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 0 :y 0 :width 300 :height 250)
+            (ui:table ("t" '("Name"))
+              (ui:multi-select ("rows" chosen '(1 2 3 4))
+                (dolist (n '(1 2 3 4))
+                  (ui:row (:id n :clickable t :selected (member n chosen)) (ui:cell () (ui:text "~R" n)))
+                  (ui:select-item n)
+                  (where (gethash n places)))))))
+      (click-with (gethash 4 places))
+      (click-with (gethash 2 places) :left-shift)
+      (is (equal '(2 3 4) chosen)))))
+
+;;; Plots
+
+(test ticks-are-round-numbers
+  (flet ((texts (low high count)
+           (multiple-value-bind (step decimals) (raclette.ui::tick-step (- high low) count)
+             (loop for value in (raclette.ui::ticks (cons low high) step)
+                   collect (raclette.ui::axis-text value decimals nil)))))
+    (is (equal '("0" "20" "40" "60" "80" "100") (texts 0d0 100d0 5)))
+    (is (equal '("0.0" "0.5" "1.0") (texts 0d0 1.2d0 3)))
+    (is (equal '("-0.02" "0.00" "0.02") (texts -0.03d0 0.03d0 4)))
+    ;; The seconds of a day in this century are too many for a single float.
+    (is (equal '("3976000001" "3976000002" "3976000003") (texts 3976000000.5d0 3976000003.5d0 4)))))
+
+(test plots-zoom-move-and-tell
+  (let ((told '()) (at nil) (place nil))
+    (with-frames (400 300)
+        (ui:with-ui ()
+          (ui:window ("w" :x 0 :y 0 :width 400 :height 300)
+            (setf told '())
+            (ui:plot "p" (list (list "a" '(1 2 3 nil 77.125 6 7) :xs '(0 10 20 30 40 50 60)) (list "b" '(5 6 7) :kind :points))
+                     :height 200 :format (lambda (value) (push value told) (format nil "~,2F" value)))
+            (setf place (multiple-value-list (ui:item-rectangle)))
+            (where at)
+            (dotimes (i 30) (ui:text "Something to scroll to"))))
+      (flet ((view () (in-frame (ui:remembered (inside "w" "p"))))
+             (point (share) (frames (list (list :mouse-move (round (+ (first place) (* share (third place)))) (second at))) ())))
+        (is (every #'null (view)))
+        ;; Four of six parts along, with a little for the numbers
+        (point 0.7)
+        (is (member 77.125 told) "It tells the value that is pointed at.")
+        (frames '((:wheel 0 3)) ())
+        (destructuring-bind (xs ys) (view)
+          (is (< 0 (car xs) (cdr xs) 60))
+          (is (< 20 (- (cdr xs) (car xs)) 40))
+          (is (< (- (cdr ys) (car ys)) 60))
+          (frames '((:mouse-down :left)) (list (list :mouse-move 200 (second at))) '((:mouse-up :left)))
+          (let ((moved (first (view))))
+            (is (> (car moved) (car xs)))
+            (is (near (- (cdr xs) (car xs)) (- (cdr moved) (car moved)) 1d-6))))
+        (is (equal place (in-frame place)) "The window has not scrolled.")
+        (frames '((:mouse-down :left 2)) '((:mouse-up :left)) ())
+        (is (every #'null (view)))
+        ;; On the numbers below, only that axis is zoomed.
+        (frames (list (list :mouse-move (first at) (round (+ (second place) (fourth place) -6)))) '((:wheel 0 2)) ())
+        (is (first (view)))
+        (is (null (second (view))))))))
+
+(test plots-take-anything
+  (with-frames ()
+      (ui:with-ui ()
+        (ui:window ("w" :x 0 :y 0 :width 400 :height 300)
+          (dolist (series (list '() '(("none" ())) '(("gaps" (nil nil))) '(("one" (5))) '(("same" (3 3 3)))
+                                (list (list "many" (loop for i below 5000 collect (if (zerop (mod i 900)) nil (sin i)))))
+                                (list (list "far" '(1d20 -1d20 0)))))
+            (ui:plot (list :plot series) series :height 60))))
+    (finishes (frames '((:mouse-move 200 60)) '((:wheel 0 5)) () '((:mouse-move 200 120)) '((:wheel 0 -90)) ()))))
+
+(test no-peak-is-lost-in-a-plot
+  ;; One value of twenty thousand is high, and is seen.
+  (let* ((values (make-array 20000 :initial-element 0)) (red #xFF0000FF))
+    (setf (aref values 12345) 1)
+    (let* ((window (rl:make-offscreen-window 400 300))
+           (draw (lambda () (ui:with-ui () (ui:window ("w" :x 0 :y 0 :width 400 :height 300)
+                                             (ui:plot "p" (list (list nil values :color red)) :height 200)))))
+           (image (progn (dotimes (i 3) (rl:frame window draw)) (rl:frame window draw))))
+      ;; It is as thick as other lines, though the line turns back at its top.
+      (is (< 100 (loop for y below 200 count (loop for x below 400 thereis (> (rl:red (rl:pixel image x y)) 200))))))))
+
+(test the-demo-draws
+  (with-frames (900 700) (ui:with-ui () (ui:demo))
+    (finishes (frames () () ()))))
+
+;;; Boxes
+
+(in-suite boxes)
+
+(defun rectangle (id) (in-frame (multiple-value-list (lay:box-rectangle id))))
+
+(test growing-shares-what-is-left
+  (with-frames (300 200)
+      (lay:with-layout ()
+        (lay:box (:id "row" :width :grow :height 50 :padding 10 :gap 10)
+          (lay:box (:id "fixed" :width 60 :height :grow))
+          (lay:box (:id "one" :width :grow :height 20))
+          (lay:box (:id "two" :width :grow :height 20))))
+    (is (equalp '(0.0 0.0 300.0 50.0) (rectangle "row")))
+    (is (equalp '(10.0 10.0 60.0 30.0) (rectangle "fixed")))
+    (is (equalp '(80.0 10.0 100.0 20.0) (rectangle "one")))
+    (is (equalp '(190.0 10.0 100.0 20.0) (rectangle "two")))))
+
+(test percent-limits-and-alignment
+  (with-frames (400 200)
+      (lay:with-layout ()
+        (lay:box (:id "all" :width :grow :height :grow :align-x :center :align-y :bottom)
+          (lay:box (:id "quarter" :width '(:percent 25) :height 30))
+          (lay:box (:id "small" :width '(:grow 0 50) :height 30))))
+    (is (equalp '(125.0 170.0 100.0 30.0) (rectangle "quarter")))
+    (is (equalp '(225.0 170.0 50.0 30.0) (rectangle "small")))))
+
+(test text-wraps-and-pushes-down
+  (with-frames (150 400)
+      (lay:with-layout ()
+        (lay:box (:id "text" :width :grow) (lay:text "Many words that will not fit on one line of this layout"))
+        (lay:box (:id "below" :width 10 :height 10)))
+    (let ((height (fourth (rectangle "text"))))
+      (is (> height (* 2.5 (rl:line-height :size 16))))
+      (is (near height (second (rectangle "below")) 1)))))
+
+(test floating-boxes-hide-those-below
+  (let ((under nil) (over nil))
+    (with-frames (200 200)
+        (lay:with-layout ()
+          (lay:box (:id "under" :width :grow :height :grow)
+            (when (lay:clicked-p) (setf under t))
+            (lay:box (:id "over" :width 50 :height 50 :float '(:x 20 :y 20))
+              (when (lay:clicked-p) (setf over t)))))
+      (is (equalp '(20.0 20.0 50.0 50.0) (rectangle "over")))
+      (frames '((:mouse-move 40 40)) () '((:mouse-down :left)) '((:mouse-up :left)))
+      (is (and over (not under)))
+      (frames '((:mouse-move 150 150)) () '((:mouse-down :left)) '((:mouse-up :left)))
+      (is (and under t)))))
+
+(test the-wheel-scrolls
+  (with-frames (200 100)
+      (lay:with-layout ()
+        (lay:box (:id "list" :direction :column :width :grow :height :grow :scroll :y)
+          (dotimes (i 20) (lay:box (:width :grow :height 30)))))
+    (is (near 100 (fourth (rectangle "list"))))
+    (frames '((:mouse-move 50 50)) '((:wheel 0 -2)))
+    (dotimes (i 60) (frames ()))
+    (is (near 120 (in-frame (lay:scroll-position "list")) 1))
+    (in-frame (setf (lay:scroll-position "list") 99999))
+    (frames () ())
+    (is (near 500 (in-frame (lay:scroll-position "list")) 1))))
+
+;;; Documentation
+
+(in-suite raclette)
+
+(test everything-exported-is-documented
+  (dolist (package '(#:raclette #:raclette.ui #:raclette.layout))
+    (do-external-symbols (symbol package)
+      (is (or (documentation symbol 'function) (documentation symbol 'variable) (documentation symbol 'type)
+              (documentation (list 'setf symbol) 'function)
+              ;; Restarts and the names of conditions and colours
+              (member symbol '(rl:retry-frame rl:skip-frame)))
+          "~S has no documentation." symbol))))
+
+(defun soon (function)
+  "Wait until FUNCTION returns true, but not for ever."
+  (loop repeat 500 thereis (funcall function) do (sleep 0.01)))
+
+(test the-workbench-debugs
+  (flet ((stop () workbench::*stop*)
+         (choose (name)
+           (workbench::choose-restart
+            (find name (workbench::stop-restarts workbench::*stop*) :key #'restart-name)))
+         (level-names () (mapcar #'workbench::level-name (workbench::stop-levels workbench::*stop*))))
+    (workbench::submit "(average '())")
+    (is (soon #'stop))
+    (is (typep (workbench::stop-condition (stop)) 'division-by-zero))
+    (is (member 'workbench::average (level-names)))
+    (is (member "count" (workbench::level-variables (first (workbench::stop-levels (stop)))) :key #'first :test #'string=))
+    (choose 'workbench::give-up)
+    (is (soon (lambda () (not workbench::*busy*))))
+    (workbench::toggle-breakpoint 'workbench::sum)
+    (workbench::submit "(average '(2 4))")
+    (is (soon #'stop))
+    (choose 'continue)
+    (is (soon (lambda () (eql 3 workbench::*result*))))
+    (workbench::toggle-breakpoint 'workbench::sum)
+    (is (null workbench::*breakpoints*))))
+
+(test every-example-draws
+  (dolist (name '(#:hello #:shapes #:bricks #:paint #:space #:shader #:widgets #:tasks #:page #:sounds #:signals #:workbench))
+    (let ((window (rl:make-offscreen-window 900 600)) (frame (uiop:find-symbol* '#:frame (format nil "RACLETTE-EXAMPLES.~A" name))))
+      (finishes (dotimes (i 5) (rl:frame window frame '(:mouse-move 200 200)))))))

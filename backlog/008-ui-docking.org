@@ -1,0 +1,27 @@
+#+TITLE: 008 Docking
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: User interface
+:DEPENDS: 006
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Windows that can be put beside and in each other, as in RemedyBG.
+
+* Scope
+- A dock that is a tree, written as a list
+- Dragging in and out, splitters, tabs
+- Saving and loading
+
+* Acceptance criteria
+- The layout survives being saved and loaded
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/imgui/imgui.cpp, "Docking"
+
+* Results
+=src/ui/dock.lisp=.

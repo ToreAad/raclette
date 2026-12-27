@@ -1,0 +1,26 @@
+#+TITLE: 018 Try macOS and Windows
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Platforms and shipping
+:DEPENDS: 004
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+The code for them is written from documentation and has never run.
+
+* Scope
+- Run the examples and the OpenGL comparison on both
+- Write down what an executable needs there
+
+* Acceptance criteria
+- =docs/shipping.md= says what was tried
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- src/sdl.lisp
+
+* Results
+Not started.

@@ -1,0 +1,5 @@
+{
+  "rules": {
+    "nesting-depth": { "enabled": true, "warning_threshold": 8, "error_threshold": 11 }
+  }
+}

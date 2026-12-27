@@ -1,0 +1,8 @@
+*.fasl
+/reference/
+/result
+/result-*
+/raclette-examples
+/raclette-examples.exe
+/paint.png
+/.claude/worktrees/

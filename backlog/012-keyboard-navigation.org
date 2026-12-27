@@ -1,0 +1,45 @@
+#+TITLE: 012 Use every widget with the keyboard alone
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: User interface
+:DEPENDS: 007
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Tab goes between fields today, but menus, trees, tables and combos need the mouse.
+
+* Scope
+- Arrow keys between widgets, Space and Return to use them
+- Alt for the menu bar, Ctrl+Tab between windows
+
+* Acceptance criteria
+- A test goes through =ui:demo= without the mouse
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/imgui/imgui.cpp, "Keyboard/Gamepad Navigation"
+
+* Results
+Done on 2026-12-26.
+
+- *How.* Every widget that can be used leaves a =stop= in the frame: its id, pane, rectangle and the
+  keys it needs itself. =src/ui/keys.lisp= moves the keyboard at the end of the frame. The
+  table of keys is in =docs/ui.md=, "The keyboard".
+- *Tab* stays in the window or popup in front. Before, it went through all windows; Ctrl+Tab does
+  that now. It passes a =do-visible= as if it were one line.
+- *Arrows* go to what is nearest in that direction, and through a pane that scrolls to its end
+  before they leave it. In sliders and drags only left and right change the number now; up and
+  down did too.
+- *Popups* get the keyboard when they open and give it back when they close. When what has the
+  keyboard is removed or scrolled away, its neighbour gets it.
+- *Tests.* =the-demo-needs-no-mouse= goes through =ui:demo= from the menu bar to the popups, and uses
+  most kinds of widgets there, but not the plots and the inspector at the end; three more are about the menu bar, Ctrl+Tab and long lists.
+
+Put right on the way: the Style menu of the demo did nothing, since menus bound =*style*= around their
+items; and what lit up in a narrow menu was wider than the menu.
+
+Left out: moving, resizing and closing windows, the widths of columns, and the square of the
+colour picker, which has a field for the number beside it.

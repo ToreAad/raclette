@@ -1,0 +1,26 @@
+#+TITLE: 009 Layout after Clay
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Layout
+:DEPENDS: 002
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Boxes that find their own sizes and places.
+
+* Scope
+- Sizes that fit, grow and share
+- Wrapped text, scrolling, floating boxes
+
+* Acceptance criteria
+- Tests of sizes by number
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/clay/clay.h
+
+* Results
+=src/layout.lisp=.

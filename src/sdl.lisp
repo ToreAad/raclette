@@ -1,0 +1,404 @@
+(in-package #:raclette)
+
+;;; SDL3: the window, input, the clipboard and sound on Linux, macOS and
+;;; Windows. This and the OpenGL functions in gl.lisp, which draws in the
+;;; window, are all the foreign code there is. The library is opened when the
+;;; first window is, not when raclette is loaded, and its functions are looked
+;;; up by name, so nothing here can keep raclette from loading, or an executable
+;;; from starting. No function here takes or returns a structure, and none calls
+;;; back into Lisp.
+
+(define-condition no-sdl (error)
+  ((names :initarg :names :reader no-sdl-names))
+  (:documentation "The SDL3 library was not found.")
+  (:report (lambda (condition stream)
+             (format stream "The SDL3 library was not found. Looked for:~{~%  ~A~}~%~
+Install SDL3 (the package is called libsdl3-0, SDL3 or sdl3), or put the path of ~
+the library in the environment variable RACLETTE_SDL3. Drawing on images with ~
+WITH-IMAGE works without it."
+                     (no-sdl-names condition)))))
+
+(defvar *sdl* nil "The SDL library while it is open.")
+
+(defun sdl-names ()
+  "Where SDL may be, the likeliest first."
+  (let* ((names #+darwin '("libSDL3.0.dylib" "libSDL3.dylib") #+windows '("SDL3.dll")
+                #-(or darwin windows) '("libSDL3.so.0" "libSDL3.so"))
+         (chosen (uiop:getenvp "RACLETTE_SDL3")) (program (first (uiop:raw-command-line-arguments)))
+         (here (and program (uiop:pathname-directory-pathname (merge-pathnames program (uiop:getcwd))))))
+    (append (when chosen (list chosen))
+            ;; Beside the program, for one that is given to others.
+            (loop for name in names
+                  for path = (and here (probe-file (merge-pathnames name here)))
+                  when path collect (uiop:native-namestring path))
+            names
+            #+darwin '("/opt/homebrew/lib/libSDL3.0.dylib" "/usr/local/lib/libSDL3.0.dylib"))))
+
+(defun open-sdl ()
+  (unless *sdl*
+    (let ((names (sdl-names)))
+      (setf *sdl* (or (loop for name in names
+                              thereis (ignore-errors (cffi:load-foreign-library name)))
+                      (error 'no-sdl :names names))))))
+
+;;; Foreign functions. Each remembers its address once it is found.
+
+(defstruct (entry (:constructor %make-entry (name finder)))
+  (name "" :type string)
+  (finder nil :type symbol)
+  (address nil))
+
+(defvar *entries* '())
+
+(defun make-entry (name finder)
+  (let ((entry (%make-entry name finder)))
+    (push entry *entries*)
+    entry))
+
+(defun forget-entries ()
+  "Forget the addresses, which hold only while the library is open."
+  (dolist (entry *entries*) (setf (entry-address entry) nil)))
+
+(defun find-entry (entry)
+  (let ((address (funcall (entry-finder entry) (entry-name entry))))
+    (when (or (null address) (cffi:null-pointer-p address))
+      (error "The function ~A was not found." (entry-name entry)))
+    (setf (entry-address entry) address)))
+
+(defmacro define-foreign ((name foreign-name finder) result &rest arguments)
+  "Define NAME to call the C function FOREIGN-NAME, whose address FINDER finds."
+  `(defun ,name ,(mapcar #'first arguments)
+     (let ((entry (load-time-value (make-entry ,foreign-name ',finder))))
+       (cffi:foreign-funcall-pointer (or (entry-address entry) (find-entry entry)) ()
+                                     ,@(loop for (name type) in arguments append (list type name))
+                                     ,result))))
+
+(defun find-sdl-function (name)
+  (cffi:foreign-symbol-pointer name))
+
+(defmacro define-sdl (&body functions)
+  `(progn
+     ,@(loop for (name foreign-name result . arguments) in functions
+             collect `(define-foreign (,name ,foreign-name find-sdl-function) ,result ,@arguments))))
+
+;; C's bool comes back in the low octet of a register; TRUEP reads it.
+(define-sdl
+  (sdl-init "SDL_Init" :uint32 (flags :uint32))
+  (sdl-init-subsystem "SDL_InitSubSystem" :uint32 (flags :uint32))
+  (sdl-quit "SDL_Quit" :void)
+  (sdl-get-error "SDL_GetError" :string)
+  (sdl-gl-set-attribute "SDL_GL_SetAttribute" :uint32 (attribute :int) (value :int))
+  (sdl-create-window "SDL_CreateWindow" :pointer (title :string) (width :int) (height :int) (flags :uint64))
+  (sdl-destroy-window "SDL_DestroyWindow" :void (window :pointer))
+  (sdl-show-window "SDL_ShowWindow" :uint32 (window :pointer))
+  (sdl-gl-create-context "SDL_GL_CreateContext" :pointer (window :pointer))
+  (sdl-gl-destroy-context "SDL_GL_DestroyContext" :uint32 (context :pointer))
+  (sdl-gl-set-swap-interval "SDL_GL_SetSwapInterval" :uint32 (interval :int))
+  (sdl-gl-swap-window "SDL_GL_SwapWindow" :uint32 (window :pointer))
+  (sdl-gl-get-proc-address "SDL_GL_GetProcAddress" :pointer (name :string))
+  (sdl-get-window-size "SDL_GetWindowSize" :uint32 (window :pointer) (width :pointer) (height :pointer))
+  (sdl-get-window-size-in-pixels "SDL_GetWindowSizeInPixels" :uint32
+                                 (window :pointer) (width :pointer) (height :pointer))
+  (sdl-get-window-display-scale "SDL_GetWindowDisplayScale" :float (window :pointer))
+  (sdl-get-primary-display "SDL_GetPrimaryDisplay" :uint32)
+  (sdl-get-display-content-scale "SDL_GetDisplayContentScale" :float (display :uint32))
+  (sdl-set-window-title "SDL_SetWindowTitle" :uint32 (window :pointer) (title :string))
+  (sdl-set-window-fullscreen "SDL_SetWindowFullscreen" :uint32 (window :pointer) (fullscreen :int))
+  (sdl-set-window-relative-mouse-mode "SDL_SetWindowRelativeMouseMode" :uint32 (window :pointer) (on :int))
+  (sdl-capture-mouse "SDL_CaptureMouse" :uint32 (on :int))
+  (sdl-start-text-input "SDL_StartTextInput" :uint32 (window :pointer))
+  (sdl-poll-event "SDL_PollEvent" :uint32 (event :pointer))
+  (sdl-wait-event-timeout "SDL_WaitEventTimeout" :uint32 (event :pointer) (milliseconds :int32))
+  (sdl-create-system-cursor "SDL_CreateSystemCursor" :pointer (cursor :int))
+  (sdl-set-cursor "SDL_SetCursor" :uint32 (cursor :pointer))
+  (sdl-show-cursor "SDL_ShowCursor" :uint32)
+  (sdl-hide-cursor "SDL_HideCursor" :uint32)
+  (sdl-get-clipboard-text "SDL_GetClipboardText" :pointer)
+  (sdl-set-clipboard-text "SDL_SetClipboardText" :uint32 (text :string))
+  (sdl-free "SDL_free" :void (memory :pointer))
+  (sdl-open-gamepad "SDL_OpenGamepad" :pointer (id :uint32))
+  (sdl-open-audio-device-stream "SDL_OpenAudioDeviceStream" :pointer
+                                (device :uint32) (spec :pointer) (callback :pointer) (data :pointer))
+  (sdl-resume-audio-stream-device "SDL_ResumeAudioStreamDevice" :uint32 (stream :pointer))
+  (sdl-put-audio-stream-data "SDL_PutAudioStreamData" :uint32 (stream :pointer) (data :pointer) (size :int))
+  (sdl-get-audio-stream-queued "SDL_GetAudioStreamQueued" :int (stream :pointer))
+  (sdl-destroy-audio-stream "SDL_DestroyAudioStream" :void (stream :pointer)))
+
+;; The numbers are from SDL_init.h, SDL_video.h and SDL_audio.h.
+(define-constants
+  +sdl-init-audio+ #x10
+  +sdl-init-video+ #x20
+  +sdl-init-gamepad+ #x2000
+  +sdl-window-opengl+ #x2
+  +sdl-window-hidden+ #x8
+  +sdl-window-resizable+ #x20
+  +sdl-window-high-pixel-density+ #x2000
+  +sdl-gl-doublebuffer+ 5
+  +sdl-gl-depth-size+ 6
+  +sdl-gl-multisamplebuffers+ 13
+  +sdl-gl-multisamplesamples+ 14
+  +sdl-gl-context-major-version+ 17
+  +sdl-gl-context-minor-version+ 18
+  +sdl-gl-context-profile-mask+ 20
+  +sdl-gl-context-profile-core+ 1
+  +sdl-audio-f32+ #+big-endian #x9120 #-big-endian #x8120 ; 32-bit floats in the order of the machine
+  +sdl-audio-device-default-playback+ #xFFFFFFFF)
+
+(declaim (inline truep))
+(defun truep (bool) (logtest #xFF bool))
+
+(defun sdl-check (bool what)
+  (unless (truep bool) (error "~A: ~A" what (sdl-get-error)))
+  bool)
+
+(defmacro with-foreign-floats (() &body body)
+  "Run BODY, which calls C, with floating point as C has it: overflow and
+division by zero are numbers there, not errors."
+  #+sbcl `(sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact) ,@body)
+  #-sbcl `(progn ,@body))
+
+;;; Keys.
+
+(defvar *punctuation*
+  '(#\Space :space #\- :minus #\= :equals #\[ :left-bracket #\] :right-bracket #\\ :backslash
+    #\; :semicolon #\' :apostrophe #\` :grave #\, :comma #\. :period #\/ :slash))
+
+(defvar *scancodes*
+  (let ((table (make-array 512 :initial-element nil)))
+    (loop for char across "abcdefghijklmnopqrstuvwxyz1234567890"
+          for code from 4
+          do (setf (aref table code) (intern (string (char-upcase char)) :keyword)))
+    (loop for (first . keys)
+            in '((40 :return :escape :backspace :tab :space :minus :equals :left-bracket :right-bracket
+                  :backslash :backslash :semicolon :apostrophe :grave :comma :period :slash :caps-lock
+                  :f1 :f2 :f3 :f4 :f5 :f6 :f7 :f8 :f9 :f10 :f11 :f12
+                  :print-screen :scroll-lock :pause :insert :home :page-up :delete :end :page-down
+                  :right :left :down :up :num-lock
+                  :keypad-divide :keypad-multiply :keypad-minus :keypad-plus :keypad-enter
+                  :keypad-1 :keypad-2 :keypad-3 :keypad-4 :keypad-5
+                  :keypad-6 :keypad-7 :keypad-8 :keypad-9 :keypad-0 :keypad-period :less :menu)
+                 (224 :left-ctrl :left-shift :left-alt :left-super
+                  :right-ctrl :right-shift :right-alt :right-super))
+          do (loop for key in keys for code from first do (setf (aref table code) key)))
+    table)
+  "The names of keys by where they are on the keyboard.")
+
+(defun key-name (scancode keycode)
+  "The keyword for a key. A letter, digit or sign goes by what is printed on the
+key in the user's layout, so that Ctrl+Z is where they expect it; other keys go
+by where they are."
+  (let ((char (and (< 32 keycode 127) (code-char keycode))))
+    (cond ((and char (alphanumericp char)) (intern (string (char-upcase char)) :keyword))
+          ((and char (getf *punctuation* char)))
+          ((< scancode 512) (aref *scancodes* scancode)))))
+
+;;; Events.
+
+(defvar *gamepad-buttons*
+  #(:south :east :west :north :back :guide :start :left-stick :right-stick
+    :left-shoulder :right-shoulder :up :down :left :right))
+(defvar *gamepad-axes* #(:left-x :left-y :right-x :right-y :left-trigger :right-trigger))
+
+(defvar *sdl-events*
+  '((#x100 . :quit) (#x204 . :window-exposed) (#x206 . :window-resized) (#x207 . :window-pixel-size-changed)
+    (#x20E . :window-focus-gained) (#x20F . :window-focus-lost) (#x210 . :window-close-requested)
+    (#x214 . :window-display-scale-changed) (#x300 . :key-down) (#x301 . :key-up) (#x303 . :text-input)
+    (#x400 . :mouse-motion) (#x401 . :mouse-button-down) (#x402 . :mouse-button-up) (#x403 . :mouse-wheel)
+    (#x650 . :gamepad-axis-motion) (#x651 . :gamepad-button-down) (#x652 . :gamepad-button-up)
+    (#x653 . :gamepad-added) (#x654 . :gamepad-removed) (#x1000 . :drop-file))
+  "The events of SDL_events.h that are read here: their numbers, and their names without SDL_EVENT_.")
+
+(defun read-event (event mouse-scale)
+  "The raclette event for the SDL_Event at EVENT, or nil. MOUSE-SCALE turns SDL's
+coordinates into the window's. The numbers are the places of the fields in the
+structures of SDL_events.h, which SDL promises not to move."
+  (flet ((u32 (at) (cffi:mem-ref event :uint32 at))
+         (u8 (at) (cffi:mem-ref event :uint8 at))
+         (f32 (at) (cffi:mem-ref event :float at))
+         (text (at) (cffi:foreign-string-to-lisp (cffi:mem-ref event :pointer at) :encoding :utf-8))
+         (button (n) (case n (1 :left) (2 :middle) (3 :right) (4 :back) (5 :forward))))
+    (let ((kind (cdr (assoc (u32 0) *sdl-events*))))
+      (case kind
+        ((:quit :window-close-requested) '(:close))
+        ;; The window reads its size anew: see BACKEND-EVENTS.
+        ((:window-resized :window-pixel-size-changed :window-display-scale-changed) '(:resized))
+        (:window-exposed '(:exposed))
+        (:window-focus-gained '(:focus))
+        (:window-focus-lost '(:focus-lost))
+        (:key-down (let ((key (key-name (u32 24) (u32 28)))) (when key (list :key-down key (truep (u8 37))))))
+        (:key-up (let ((key (key-name (u32 24) (u32 28)))) (when key (list :key-up key))))
+        (:text-input (list :text (text 24)))
+        (:mouse-motion (list :mouse-move (* mouse-scale (f32 28)) (* mouse-scale (f32 32))
+                             (* mouse-scale (f32 36)) (* mouse-scale (f32 40))))
+        (:mouse-button-down (let ((button (button (u8 24)))) (when button (list :mouse-down button (u8 26)))))
+        (:mouse-button-up (let ((button (button (u8 24)))) (when button (list :mouse-up button))))
+        (:mouse-wheel (list :wheel (f32 24) (f32 28)))
+        (:gamepad-axis-motion
+         (when (< (u8 20) (length *gamepad-axes*))
+           (list :gamepad-axis (u32 16) (aref *gamepad-axes* (u8 20))
+                 (max -1.0 (/ (cffi:mem-ref event :int16 24) 32767.0)))))
+        ((:gamepad-button-down :gamepad-button-up)
+         (when (< (u8 20) (length *gamepad-buttons*))
+           (list (if (eq kind :gamepad-button-down) :gamepad-down :gamepad-up)
+                 (u32 16) (aref *gamepad-buttons* (u8 20)))))
+        (:gamepad-added (sdl-open-gamepad (u32 16)) (list :gamepad-added (u32 16)))
+        (:gamepad-removed (list :gamepad-removed (u32 16)))
+        (:drop-file (list :drop-file (text 40)))))))
+
+(defvar *cursors*
+  '(:default 0 :text 1 :wait 2 :crosshair 3 :resize-nwse 5 :resize-nesw 6 :resize-x 7 :resize-y 8
+    :move 9 :not-allowed 10 :pointer 11))
+
+;;; The window. OpenGL draws in it, so gl.lisp opens and closes it, with the
+;;; functions here; the rest of what a backend does is SDL's alone.
+
+(defstruct (desktop (:copier nil))
+  "The backend of a window on the desktop."
+  (window nil) (context nil)
+  (event nil)                           ; memory for one SDL_Event
+  (mouse-scale 1.0 :type f32)
+  (pixel-width 0 :type fixnum) (pixel-height 0 :type fixnum)
+  (sound nil) (opened (now))
+  (cursors '())
+  ;; What gl.lisp keeps.
+  (vertex-array 0) (buffers '())
+  (garbage (list nil))                  ; a box of textures whose images are gone
+  (canvases '()))                       ; weak pointers to what was drawn on
+
+(defun open-sdl-window (title width height &key resizable vsync samples)
+  "Open a window with OpenGL 3.3 and a depth buffer, and return its desktop.
+The window is not seen until SHOW-SDL-WINDOW."
+  (open-sdl)
+  (sdl-check (sdl-init (logior +sdl-init-video+ +sdl-init-gamepad+)) "SDL did not start")
+  (loop for (attribute value) on (list +sdl-gl-context-major-version+ 3 +sdl-gl-context-minor-version+ 3
+                                       +sdl-gl-context-profile-mask+ +sdl-gl-context-profile-core+
+                                       +sdl-gl-doublebuffer+ 1 +sdl-gl-depth-size+ 24) by #'cddr
+        do (sdl-gl-set-attribute attribute value))
+  (let* ((scale (sdl-get-display-content-scale (sdl-get-primary-display)))
+         (scale (if (plusp scale) scale 1.0))
+         (flags (logior +sdl-window-opengl+ +sdl-window-hidden+ +sdl-window-high-pixel-density+
+                        (if resizable +sdl-window-resizable+ 0))))
+    (flet ((attempt (samples)
+             (sdl-gl-set-attribute +sdl-gl-multisamplebuffers+ (if (plusp samples) 1 0))
+             (sdl-gl-set-attribute +sdl-gl-multisamplesamples+ samples)
+             (let ((window (sdl-create-window title (round (* scale width)) (round (* scale height)) flags)))
+               (unless (cffi:null-pointer-p window)
+                 (let ((context (sdl-gl-create-context window)))
+                   (cond ((cffi:null-pointer-p context) (sdl-destroy-window window) nil)
+                         (t (make-desktop :window window :context context))))))))
+      ;; Not every graphics card smooths edges.
+      (let ((desktop (or (attempt samples) (and (plusp samples) (attempt 0)))))
+        (unless desktop
+          (let ((reason (sdl-get-error)))
+            (sdl-quit)
+            (error "No window with OpenGL 3.3 could be opened: ~A" reason)))
+        (sdl-gl-set-swap-interval (if vsync 1 0))
+        (setf (desktop-event desktop) (cffi:foreign-alloc :uint8 :count 128))
+        desktop))))
+
+(defun show-sdl-window (desktop)
+  (sdl-start-text-input (desktop-window desktop))
+  (sdl-show-window (desktop-window desktop)))
+
+(defun close-sdl-window (desktop)
+  (unless (member (desktop-sound desktop) '(nil :none))
+    (sdl-destroy-audio-stream (desktop-sound desktop)))
+  ;; The context takes its textures, buffers and programs with it.
+  (sdl-gl-destroy-context (desktop-context desktop))
+  (sdl-destroy-window (desktop-window desktop))
+  (cffi:foreign-free (desktop-event desktop))
+  (sdl-quit)
+  (forget-entries))
+
+(defun window-metrics (desktop)
+  "The size of the window in its own units, and pixels to the unit, as values."
+  (cffi:with-foreign-objects ((width :int) (height :int) (pixel-width :int) (pixel-height :int))
+    (let ((window (desktop-window desktop)))
+      (sdl-get-window-size window width height)
+      (sdl-get-window-size-in-pixels window pixel-width pixel-height)
+      (let* ((w (cffi:mem-ref pixel-width :int)) (h (cffi:mem-ref pixel-height :int))
+             (scale (sdl-get-window-display-scale window)) (density (if (plusp scale) scale 1.0)))
+        (setf (desktop-pixel-width desktop) w
+              (desktop-pixel-height desktop) h
+              (desktop-mouse-scale desktop)
+              (/ (/ (f32 w) (max 1 (cffi:mem-ref width :int))) density))
+        (flet ((whole (x) (if (= x (fround x)) (round x) x)))
+          (values (whole (/ w density)) (whole (/ h density)) density))))))
+
+(defmethod backend-events ((desktop desktop) seconds)
+  (with-foreign-floats ()
+    (let ((event (desktop-event desktop)) (events '()) (resized (zerop (desktop-pixel-width desktop))))
+      (flet ((take ()
+               (let ((read (read-event event (desktop-mouse-scale desktop))))
+                 (cond ((eq (first read) :resized) (setf resized t))
+                       (read (push read events))))))
+        (when (and (plusp seconds) (truep (sdl-wait-event-timeout event (round (* 1000 seconds)))))
+          (take))
+        (loop while (truep (sdl-poll-event event)) do (take)))
+      (when resized
+        (push (list* :resize (multiple-value-list (window-metrics desktop))) events))
+      ;; The size first, since the frame is laid out by it.
+      (let ((events (nreverse events)))
+        (stable-sort events (lambda (a b) (and (eq (first a) :resize) (not (eq (first b) :resize)))))))))
+
+(defmethod backend-set ((desktop desktop) what value)
+  (with-foreign-floats ()
+    (let ((window (desktop-window desktop)))
+      (ecase what
+        (:title (sdl-set-window-title window value))
+        (:fullscreen (sdl-set-window-fullscreen window (if value 1 0)))
+        (:mouse-captured (sdl-set-window-relative-mouse-mode window (if value 1 0)))
+        (:clipboard (sdl-set-clipboard-text value))
+        (:cursor
+         (cond ((eq value :none) (sdl-hide-cursor))
+               (t (sdl-show-cursor)
+                  (sdl-set-cursor (or (getf (desktop-cursors desktop) value)
+                                      (setf (getf (desktop-cursors desktop) value)
+                                            (sdl-create-system-cursor (getf *cursors* value 0))))))))))))
+
+(defmethod backend-clipboard ((desktop desktop))
+  (with-foreign-floats ()
+    (let ((text (sdl-get-clipboard-text)))
+      (if (cffi:null-pointer-p text)
+          ""
+          (unwind-protect (cffi:foreign-string-to-lisp text :encoding :utf-8)
+            (sdl-free text))))))
+
+;;; Sound.
+
+(defun open-sound (desktop)
+  "Open the sound device the first time something is played."
+  (setf (desktop-sound desktop)
+        (or (when (truep (sdl-init-subsystem +sdl-init-audio+))
+              (cffi:with-foreign-object (spec :int 3) ; an SDL_AudioSpec: the format, two channels, the rate
+                (setf (cffi:mem-aref spec :int 0) +sdl-audio-f32+
+                      (cffi:mem-aref spec :int 1) 2
+                      (cffi:mem-aref spec :int 2) +sample-rate+)
+                (let ((stream (sdl-open-audio-device-stream +sdl-audio-device-default-playback+ spec
+                                                            (cffi:null-pointer) (cffi:null-pointer))))
+                  (unless (cffi:null-pointer-p stream)
+                    (sdl-resume-audio-stream-device stream)
+                    stream))))
+            :none)))
+
+(defmethod backend-sound-queued ((desktop desktop))
+  (with-foreign-floats ()
+    (let ((stream (or (desktop-sound desktop) (open-sound desktop))))
+      (unless (eq stream :none)
+        (floor (sdl-get-audio-stream-queued stream) 8)))))
+
+(defmethod backend-queue-sound ((desktop desktop) samples)
+  (with-foreign-floats ()
+    (cffi:with-pointer-to-vector-data (data samples)
+      (sdl-put-audio-stream-data (desktop-sound desktop) data (* 4 (length samples))))))
+
+;;; Executables.
+
+(defun forget-sdl ()
+  "Before an executable is saved: it opens SDL for itself, where it runs."
+  (when *sdl*
+    (ignore-errors (cffi:close-foreign-library *sdl*))
+    (setf *sdl* nil))
+  (forget-entries))
+
+(uiop:register-image-dump-hook 'forget-sdl)

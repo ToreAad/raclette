@@ -1,0 +1,27 @@
+#+TITLE: 025 Lines that turn back on themselves
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Drawing
+:DEPENDS: 002
+:CREATED: 2026-12-27
+:END:
+
+* Goal
+=stroke-path= makes a line thin, down to almost nothing, where it turns back sharply, as at the
+top of a narrow peak. Found while making =plot=, which goes round it by ending the line there and
+beginning another. =draw-lines= and =plot-lines= still have it.
+
+* Scope
+- A flat or round end at corners that are too sharp for a pointed one
+
+* Acceptance criteria
+- A test measures a zigzag of sharp corners, and =plot= no longer needs its own way round
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- src/shapes.lisp, =joint= and =stroke-path=
+
+* Results
+Not started.

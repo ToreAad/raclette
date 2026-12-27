@@ -1,0 +1,27 @@
+#+TITLE: 002 Draw list and software renderer
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Foundation
+:DEPENDS: 001
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Everything drawn becomes triangles, which can be drawn without a graphics card.
+
+* Scope
+- Vertices, commands, states that nest
+- Smooth edges in geometry
+- A renderer in plain Lisp with images, clips, blending and depth
+
+* Acceptance criteria
+- Shapes and text can be drawn to a PNG with no display
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/imgui/imgui_draw.cpp
+
+* Results
+=src/draw-list.lisp=, =src/shapes.lisp=, =src/software.lisp=.

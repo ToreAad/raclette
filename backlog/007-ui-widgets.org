@@ -1,0 +1,28 @@
+#+TITLE: 007 Widgets, text editing, menus, tables, trees and plots
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: User interface
+:DEPENDS: 006
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+All the widgets a tool needs.
+
+* Scope
+- Those in =docs/ui.md=
+- Widgets take places, as =setf= does
+- =inspect-object= for any Lisp object
+
+* Acceptance criteria
+- =ui:demo= shows every widget
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/imgui/imgui_widgets.cpp
+- reference/imgui/imgui_tables.cpp
+
+* Results
+=src/ui/widgets.lisp=, =edit.lisp=, =menu.lisp=, =table.lisp=, =plot.lisp=, =inspect.lisp=, =demo.lisp=.

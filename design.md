@@ -1,0 +1,175 @@
+# Design
+
+How raclette works inside, and why it is as it is. For how to use it, see
+[README.md](README.md).
+
+## What it is to be
+
+1. **Lisp to the bottom.** The user can press `M-.` on anything and land in Lisp that can be
+   read, traced and redefined.
+2. **No trouble with native libraries.** One is needed, SDL3, and only once a window opens.
+3. **Finished one day.** Few dependencies, few concepts, no clever build. When the list of
+   functions is complete, it should need care only when the world around it changes.
+4. **Pleasant.** Good looks without settings, live redefinition, restarts instead of crashes.
+
+This rules some things out. There is no other backend than SDL3 and OpenGL 3.3, no plugin
+system, no scene graph, no configuration files, no compatibility with the C interfaces.
+
+## The layers
+
+```text
+ raclette.ui          raclette.layout          examples and programs
+      |                     |                          |
+      +----------+----------+--------------------------+
+                 |
+   shapes  font  models  image  sound  input           what programs call
+                 |
+             draw-list                                 triangles, and how to draw them
+            /         \
+     software          gl                              two ways to draw them
+         |              |
+   an image array    sdl  -->  SDL3, OpenGL            all the foreign code
+```
+
+`raclette.asd` lists the files in the order they build on each other. `raclette.ui` and
+`raclette.layout` use what `raclette` exports and a dozen names more, which `package.lisp`
+lists in one place and they import; `rl::` is not written in them. They know nothing of
+OpenGL, of how a vertex is kept, or of which window they are in.
+
+## The draw list
+
+Everything drawn in a frame becomes triangles in one `draw-list`: vertices (x, y, z, u, v and
+a colour), indices, and commands. A command is a run of indices with the same `state`: image,
+clip, blend, projection, canvas, shader. `with-clip` and its like make a new state for their body
+and put the old one back in an `unwind-protect`, so states nest and survive errors. States
+do not change once made, so `eq` tells whether a new command is needed.
+
+- **Edges are smooth because of geometry.** Each outline gets a rim, one pixel wide, that
+  fades to nothing. This looks the same on every graphics card and in software.
+- **A path is filled from its first point** if triangles from there cover it, as they do when it
+  has no dents. If not, corners that have nothing else in them are cut off one after another.
+- **Rounded rectangles and circles are not paths,** though a path would do. They are most of
+  what a user interface draws, and at each of their points it is known which way is out.
+- **Text and shapes share one image,** the atlas: glyphs are drawn into it the first time they
+  are needed, and it has a white spot for plain colours. So a whole user interface is a handful of
+  commands. When the atlas is full it is emptied before the next frame. The glyphs a font has
+  in it are noted in the atlas, not in the font, so each window can have an atlas of its own.
+- **UVs are in pixels,** not fractions, so that the atlas can grow while a frame is being made.
+
+## Two renderers
+
+`gl.lisp` sends the draw list to OpenGL. `software.lisp` draws it into an array, with the same
+rules for which pixels are inside. The second exists for tests and for pictures in the
+documentation, and it keeps the first honest: `tests/gl.lisp` draws the examples with both and
+compares. A backend is a few generic functions named `backend-...`, in `window.lisp`. Drawing
+and showing are two of them, and screenshots are taken in between, by the window and not by
+the backend.
+
+## Foreign code
+
+It is all in `sdl.lisp` and `gl.lisp`, and kept so simple that nothing can go stale.
+`sdl.lisp` has the window, its events, the clipboard and sound; `gl.lisp` draws, and is where
+the two meet, in `open-desktop`. A shader, as programs see it, is a structure with a source in
+`draw-list.lisp`; only its compiling is here.
+
+- SDL is opened by name when the first window is, and never while loading or compiling.
+- Each function is looked up by name at its first call. The addresses are forgotten when the
+  window closes, and before an executable is saved.
+- No function takes or returns a structure, and none calls back into Lisp. Events are read
+  from memory at offsets SDL promises to keep.
+- OpenGL functions come from `SDL_GL_GetProcAddress`, so no OpenGL library is named.
+- The numbers of both libraries have the names their headers give them, `+gl-...+` and
+  `+sdl-...+`; the events of SDL are a table of numbers and names.
+
+## Lifetimes
+
+A Lisp object is the truth, and what is on the graphics card is a cache of it. An `image`
+has its pixels and a version number. Its texture remembers which version it holds and which
+window it belongs to; if either is wrong when the image is drawn, it is uploaded.
+
+A finalizer on the image puts the texture in a box, which the window's thread empties
+between frames, since only that thread may call OpenGL. When the window closes, all textures
+go with it, and what was drawn on canvases is first read back into their pixels. This is why
+nothing in the interface is called `unload`.
+
+## The window's loop
+
+`run` gathers events, applies them to the `input`, calls the program's function and shows the
+draw list. Events are lists, such as `(:mouse-down :left)`, the same from SDL and from a test.
+`apply-event` in `input.lisp` documents them all.
+
+An error in the function leaves the window open, with the restarts `retry-frame`, `skip-frame`
+and `close-window`. The thread that called `run` makes every frame; other threads hand it work
+with `call-in-window`, which only the window on the desktop takes up.
+
+## What a window keeps
+
+What lasts from one frame to the next belongs to a window, so that a test can draw in a
+window in memory while another window is open, in another thread, and neither sees the other.
+The window has its input, its draw list and its atlas. The libraries above keep more: the
+user interface where its panes are, the layout how far its boxes have scrolled. Each keeps
+that in a variable of its own and names it with `keep-by-window`; `step-window` then binds the
+variable, for the frame, to the value the window has of it.
+
+The one window on the desktop is the exception: it uses the values the variables have
+everywhere. So `load-layout` can be called before `run`, and a REPL can ask the open window's
+user interface something, without a frame around the question. There is no lock: what two
+threads could both change, either each has its own of, or is a table made for that, as the
+widths of a font's characters are.
+
+## The user interface
+
+As in Dear ImGui, widgets are function calls, and the state kept between frames is small: panes
+(windows, children, popups), which widget is active, what the keyboard goes to, and a hash
+table for what single widgets remember.
+
+- **Ids** are hashes of what a widget is called and what it is inside. Objects that are not
+  strings, numbers, symbols or lists get a number in a weak table, so any object can be one.
+  A part of a widget has the id of a keyword inside the widget's: `(make-id :popup id)`.
+- **Which pane the mouse is over** is worked out once, at the start of a frame, from where
+  panes were in the last. So a widget knows at once whether it is hovered.
+- **Where the keyboard can go** is known at the end of a frame: each widget that can be used
+  has left a `stop`, with its rectangle and the keys it wants for itself. `keys.lisp` then
+  moves the keyboard, by the order of the stops for Tab and by where they are for the arrows. So
+  a widget has nothing to do with it but call `interact`. `do-visible` makes one line more
+  than is seen at each end, for the arrows to go to.
+- **What is dragged** is one object, kept with the id of the widget it came from until the frame
+  after the button is let go. So it does not matter which of the two widgets is made first.
+- **Selecting many** works on the program's own sequence of what there is. So a range can go through
+  lines that `do-visible` leaves out, and only the box drawn with the mouse needs to see
+  the widgets.
+- **Plots** count in double floats, and their ticks in rationals, until numbers become places on the
+  screen. What the user has zoomed to is remembered; an axis that is not zoomed follows the values.
+- **Each window has its own draw list,** put together in order of depth at the end, so windows can
+  be made in any order.
+- **Sizes that depend on contents** use those of the last frame. A window that fits its contents
+  is not shown in its first frame.
+- **Widgets that change something are macros over functions.** `(slider "x" place 0 1)` calls
+  `%slider` with the value and gets the new one back; `define-place-widget` makes both. The
+  forms in a place are evaluated once, as `setf` has it: `place-parts` sees to that, for these
+  and for `:open` and `:sort`.
+- **What is drawn can be moved.** Text is centred on a line when the line's height is known,
+  and the ground of a table's row is filled in when the row is. The draw list has three
+  functions for that, and the user interface no other knowledge of it.
+- **The dock** is a tree of splits and leaves that is written as a list. Dragging changes
+  the tree; `dock-space` gives each leaf its rectangle.
+
+## The layout
+
+`layout.lisp` keeps to Clay's algorithm, whose steps are listed at the top of the file. It
+differs in that it draws at once, instead of giving back a list of commands, and in that boxes
+know their parents by a dynamic variable instead of a global stack.
+
+## Formats
+
+PNG and WAV are read and written, and TrueType is read, by code here, because the formats
+are small and stable and any library for them would be a dependency to keep up. Compressed
+music, JPEG and hinted or variable fonts are not: `InterVariable.ttf` is drawn in its default shape.
+
+## Testing
+
+The tests need neither SDL nor a display. They draw offscreen, click, type, and look at
+pixels and values. Each window in memory begins with an empty user interface, so no test
+has to tidy up after another. They also run every example, compile and run the code in the documentation,
+and check that everything exported has a docstring. `nix flake check` adds OpenGL, on Mesa's
+software driver, and the saved executable.

@@ -1,0 +1,25 @@
+#+TITLE: 011 Examples
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Documentation and examples
+:DEPENDS: 005, 007, 008, 009
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Programs to learn from, up to a debugger with docking.
+
+* Scope
+- Eleven programs of one file each
+
+* Acceptance criteria
+- Every example is run by the tests
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- examples/
+
+* Results
+=examples/=. =workbench.lisp= is a debugger for the Lisp it runs in: stack, variables, restarts, breakpoints, disassembly and watches.

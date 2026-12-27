@@ -1,0 +1,25 @@
+#+TITLE: 017 Input methods for Chinese, Japanese and Korean
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: User interface
+:DEPENDS: 007
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Show what is being composed, at the cursor.
+
+* Scope
+- SDL's text editing events, and telling SDL where the cursor is
+
+* Acceptance criteria
+- Composing works with IBus on GNOME
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- SDL_SetTextInputArea
+
+* Results
+Not started.

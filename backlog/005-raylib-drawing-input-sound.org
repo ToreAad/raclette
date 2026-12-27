@@ -1,0 +1,29 @@
+#+TITLE: 005 Shapes, text, input, 3D, shaders and sound
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Drawing
+:DEPENDS: 004
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+What one reaches for in raylib, as Lisp.
+
+* Scope
+- Shapes, paths, images, canvases, transforms
+- Keyboard, mouse, gamepads, dropped files
+- Camera, solids, meshes, picking
+- Shaders
+- Tones, WAV files, mixing
+
+* Acceptance criteria
+- Every function is in an example or a guide
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/raylib/src/raylib.h
+
+* Results
+The other files in =src/=. Gamepads and real loudspeakers have not been tried: see 020.

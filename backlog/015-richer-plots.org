@@ -1,0 +1,38 @@
+#+TITLE: 015 Plots with axes, zoom and several lines
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: User interface
+:DEPENDS: 007
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+=plot-lines= is for a glance. Tools that measure need more.
+
+* Scope
+- Axes with round numbers, a legend, zoom and pan, the value under the mouse
+
+* Acceptance criteria
+- An example that shows live data
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- https://github.com/epezent/implot
+
+* Results
+Done on 2026-12-27.
+
+- =plot= in =src/ui/plot.lisp= takes a list of lines, each with a label, values and options, as a
+  table takes columns. It has axes with round numbers, a legend, and lines or points; =nil= is a gap.
+- The wheel zooms and the mouse moves it; on the numbers of an axis, only that axis. A double click goes
+  back. While it is under the mouse, the wheel does not scroll the window.
+- Pointing at it shows the values there, in all lines that have a point at that place.
+- With more points than pixels, the least and greatest in each column of pixels are drawn, so no peak is lost.
+- Numbers are double floats until they are drawn, so times in seconds since 1900 work.
+- The colours are =:plot-colors= in the style, chosen so that neighbours differ for the colour-blind too.
+- =examples/signals.lisp= shows live data.
+
+100,000 points in view take 16 ms a frame, 10,000 a tenth of that. Left out: zooming with the keyboard,
+logarithmic axes, and hiding a line by its legend.

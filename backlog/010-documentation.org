@@ -1,0 +1,26 @@
+#+TITLE: 010 Guides and a reference
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Documentation and examples
+:DEPENDS: 005, 007, 008, 009
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Documentation that teaches, and that cannot go stale.
+
+* Scope
+- Tutorial, guides, reference from docstrings, a table for those who know C
+
+* Acceptance criteria
+- Everything exported has a docstring
+- Code in the guides is run by the tests
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- docs/
+
+* Results
+=docs/=, =scripts/reference.lisp=, =scripts/example-pictures.lisp=, =tests/documents.lisp=.

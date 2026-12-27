@@ -1,0 +1,27 @@
+#+TITLE: 006 Identity, panes, interaction and style
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: User interface
+:DEPENDS: 002
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+The core of Dear ImGui.
+
+* Scope
+- Ids from any object
+- Windows, children, popups, scrolling
+- Style as a plist
+
+* Acceptance criteria
+- Widgets answer to simulated events in the tests
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/imgui/imgui.cpp
+
+* Results
+=src/ui/core.lisp=, =src/ui/pane.lisp=, =src/ui/style.lisp=.

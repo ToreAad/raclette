@@ -1,0 +1,25 @@
+#+TITLE: 019 A first version for others
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Platforms and shipping
+:DEPENDS: 010, 011, 018
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Something others can depend on.
+
+* Scope
+- A tag, a list of changes, and raclette in nixpkgs or another distribution
+
+* Acceptance criteria
+- Another flake uses =packages.raclette=
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- nix/examples.nix
+
+* Results
+Not started.

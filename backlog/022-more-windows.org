@@ -1,0 +1,25 @@
+#+TITLE: 022 More than one window
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: More of the originals
+:DEPENDS: 008
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Dear ImGui can drag a docked window out onto the desktop.
+
+* Scope
+- Several SDL windows with one context, or a decision that one is enough
+
+* Acceptance criteria
+- A window can be dragged out of the workbench
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/imgui/imgui.cpp, "Viewports"
+
+* Results
+Not started.

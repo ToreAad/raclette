@@ -1,0 +1,65 @@
+#+TITLE: raclette backlog
+
+One file for each piece of work, numbered in the order they were made. An item has a
+STATUS of TODO, DOING or DONE, its epic, what it depends on, and its goal, scope and
+acceptance criteria. Finished items say what was done and where.
+
+raclette is a port of raylib, Dear ImGui and Clay to Common Lisp. =design.md= says how it
+works, and =AGENTS.md= how to work on it.
+
+* Foundation
+| Item | Status | Title |
+|------+--------+-------|
+| [[file:001-nix-asdf-scaffold.org][001]] | DONE | Set up the project with Nix and ASDF |
+| [[file:002-draw-list-and-software-renderer.org][002]] | DONE | Draw list and software renderer |
+| [[file:003-png-and-truetype.org][003]] | DONE | Read and write PNG, read TrueType |
+| [[file:004-sdl3-opengl-backend.org][004]] | DONE | Windows with SDL3 and OpenGL |
+| [[file:024-review-and-tidy.org][024]] | DONE | Put right what a review of the code found |
+
+* Drawing
+| Item | Status | Title |
+|------+--------+-------|
+| [[file:005-raylib-drawing-input-sound.org][005]] | DONE | Shapes, text, input, 3D, shaders and sound |
+| [[file:016-concave-fill.org][016]] | DONE | Fill any path |
+| [[file:023-faster-rounded-shapes.org][023]] | DONE | Make rounded shapes cheaper |
+| [[file:025-sharp-corners-in-lines.org][025]] | TODO | Lines that turn back on themselves |
+
+* User interface
+| Item | Status | Title |
+|------+--------+-------|
+| [[file:006-ui-core.org][006]] | DONE | Identity, panes, interaction and style |
+| [[file:007-ui-widgets.org][007]] | DONE | Widgets, text editing, menus, tables, trees and plots |
+| [[file:008-ui-docking.org][008]] | DONE | Docking |
+| [[file:012-keyboard-navigation.org][012]] | DONE | Use every widget with the keyboard alone |
+| [[file:013-drag-and-drop.org][013]] | DONE | Drag and drop between widgets |
+| [[file:014-multi-selection.org][014]] | DONE | Select many rows at once |
+| [[file:015-richer-plots.org][015]] | DONE | Plots with axes, zoom and several lines |
+| [[file:017-text-input-methods.org][017]] | TODO | Input methods for Chinese, Japanese and Korean |
+
+* Layout
+| Item | Status | Title |
+|------+--------+-------|
+| [[file:009-clay-layout.org][009]] | DONE | Layout after Clay |
+
+* Documentation and examples
+| Item | Status | Title |
+|------+--------+-------|
+| [[file:010-documentation.org][010]] | DONE | Guides and a reference |
+| [[file:011-examples.org][011]] | DONE | Examples |
+
+* Platforms and shipping
+| Item | Status | Title |
+|------+--------+-------|
+| [[file:018-macos-windows.org][018]] | TODO | Try macOS and Windows |
+| [[file:019-reproducible-first-release.org][019]] | TODO | A first version for others |
+| [[file:020-try-by-hand.org][020]] | TODO | Use it by hand for a while |
+
+* More of the originals
+| Item | Status | Title |
+|------+--------+-------|
+| [[file:021-compressed-sound.org][021]] | TODO | OGG, FLAC or MP3 |
+| [[file:022-more-windows.org][022]] | TODO | More than one window |
+
+* Order
+Item 020 comes first: use it by hand, and let that say what matters. 012 to 016 and 023
+are done. 021 and 022 may well be answered with "no".

@@ -1,0 +1,38 @@
+#+TITLE: 014 Select many rows at once
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: User interface
+:DEPENDS: 012
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+Shift and Ctrl with a click, and a box drawn with the mouse.
+
+* Scope
+- For =selectable= and =row=
+
+* Acceptance criteria
+- A test selects a range
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- reference/imgui/imgui_widgets.cpp, "Multi-Select"
+
+* Results
+Done on 2026-12-27.
+
+- =src/ui/select.lisp= has =multi-select=, which keeps a list of what is selected in a place, and
+  =select-item=, which says what the last widget stands for, as =drag-source= does. They work
+  for =selectable= and for a =row= that is =:clickable=.
+- A click selects one, Ctrl adds or takes out one, and Shift takes a range. Space does the same.
+- The program gives all there is to select from, so a range goes through lines that =do-visible=
+  does not draw. For numbered lines it gives their number.
+- A box can begin on a line or beside it. It stays on the lines when they scroll, and scrolls them when it
+  is held beyond the edge. With Ctrl or Shift it adds. On a =drag-source=, the drag comes first.
+- =ui:demo= has a section for it. The tests are =clicks-select-one-more-and-ranges=,
+  =a-box-selects-what-it-touches=, =ranges-go-through-lines-that-are-not-drawn= and =rows-are-selected-too=.
+
+Left out: Ctrl+A, Shift with the arrows, and calling off a box with Escape.

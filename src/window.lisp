@@ -1,0 +1,351 @@
+(in-package #:raclette)
+
+;;; A window, and the loop that draws it. Where the window is, on a desktop or
+;;; only in memory, is up to its backend.
+
+(defgeneric backend-events (backend seconds)
+  (:documentation "The events since the last call, waiting up to SECONDS for the first."))
+(defgeneric backend-draw (backend draw-list width height)
+  (:documentation "Draw DRAW-LIST where BACKEND-SHOW will show it from."))
+(defgeneric backend-show (backend)
+  (:documentation "Show what was drawn."))
+(defgeneric backend-read (backend canvas)
+  (:documentation "An image of what is on CANVAS, or if nil, in the window."))
+(defgeneric backend-set (backend what value)
+  (:documentation "Change WHAT: :TITLE, :CURSOR, :FULLSCREEN, :CLIPBOARD or :MOUSE-CAPTURED."))
+(defgeneric backend-clipboard (backend)
+  (:documentation "The text on the clipboard."))
+(defgeneric backend-sound-queued (backend)
+  (:documentation "How many pairs of samples wait to be heard, or nil if there is no sound device."))
+(defgeneric backend-queue-sound (backend samples)
+  (:documentation "Play SAMPLES after those that wait."))
+(defgeneric backend-close (backend)
+  (:documentation "Let go of everything the backend holds."))
+
+(defstruct (window (:conc-name win-) (:copier nil))
+  (backend nil)
+  (title "" :type string)
+  (width 0 :type real) (height 0 :type real) (density 1.0 :type f32)
+  (input (make-input) :type input)
+  (draw-list (make-draw-list) :type draw-list)
+  (atlas (make-atlas) :type atlas)
+  (kept '() :type list)                 ; its values of the variables in *KEPT*
+  (closing nil) (focused t)
+  (cursor :default) (next-cursor :default)
+  (fullscreen nil) (mouse-captured nil)
+  (frames 0 :type fixnum)
+  (time 0d0 :type double-float)         ; seconds since it opened
+  (dt 0.0 :type f32)
+  (dts (make-f32-vector 60) :type f32-vector)
+  (screenshots '() :type list)
+  (wanted 0 :type fixnum))              ; frames still to draw though nothing happens
+
+(defvar *window* nil "The window that is open, or nil.")
+
+(defun the-window ()
+  (or *window* (error "There is no window. This works only in a frame: see RACLETTE:RUN.")))
+
+(defun window-width () "The width of the window." (win-width (the-window)))
+(defun window-height () "The height of the window." (win-height (the-window)))
+(defun window-density ()
+  "How many pixels of the screen there are to a unit of the window: 2 on many laptops."
+  (win-density (the-window)))
+(defun window-focused-p () "True while the keyboard goes to the window." (win-focused (the-window)))
+
+(defun window-title () "The title of the window. Setf-able." (win-title (the-window)))
+(defun (setf window-title) (title)
+  (unless (string= title (win-title (the-window)))
+    (backend-set (win-backend (the-window)) :title title))
+  (setf (win-title (the-window)) title))
+
+(defun fullscreen-p () "True while the window fills the screen. Setf-able." (win-fullscreen (the-window)))
+(defun (setf fullscreen-p) (value)
+  (backend-set (win-backend (the-window)) :fullscreen value)
+  (setf (win-fullscreen (the-window)) value))
+
+(defun mouse-captured-p ()
+  "True while the mouse is hidden and kept in the window, so that MOUSE-DX and
+MOUSE-DY go on without end, as for looking around in a game. Setf-able."
+  (win-mouse-captured (the-window)))
+(defun (setf mouse-captured-p) (value)
+  (unless (eq value (mouse-captured-p))
+    (backend-set (win-backend (the-window)) :mouse-captured value))
+  (setf (win-mouse-captured (the-window)) value))
+
+(defun set-cursor (cursor)
+  "Show the mouse as CURSOR for this frame: :DEFAULT :TEXT :WAIT :CROSSHAIR
+:POINTER :MOVE :NOT-ALLOWED :RESIZE-X :RESIZE-Y :RESIZE-NWSE :RESIZE-NESW or :NONE."
+  (setf (win-next-cursor (the-window)) cursor))
+
+(defun clipboard () "The text on the clipboard. Setf-able." (backend-clipboard (win-backend (the-window))))
+(defun (setf clipboard) (text)
+  (backend-set (win-backend (the-window)) :clipboard text)
+  text)
+
+(defun elapsed-time () "Seconds since the window opened, a double float." (win-time (the-window)))
+(defun frame-time () "Seconds since the last frame." (win-dt (the-window)))
+(defun frame-count () "How many frames were drawn before this one." (win-frames (the-window)))
+
+(defun fps ()
+  "Frames drawn a second, on average over the last 60."
+  (let ((sum (reduce #'+ (win-dts (the-window)))))
+    (if (plusp sum) (round (min 60 (max 1 (win-frames (the-window)))) sum) 0)))
+
+(defun close-window ()
+  "Close the window after this frame."
+  (setf (win-closing (the-window)) t))
+
+(defun request-frame (&optional (count 1))
+  "Draw COUNT more frames though nothing happens: for a window run with :IDLE."
+  (when *window*
+    (setf (win-wanted *window*) (max count (win-wanted *window*))))
+  nil)
+
+(defconstant +wheel-step+ 60.0 "How far a notch of the mouse wheel scrolls.")
+
+(defun glide (at goal)
+  "Where something at AT is in this frame on its way to GOAL: it sets out
+quickly and slows down as it nears, and is at GOAL itself once it is close.
+Until then another frame is asked for."
+  (let ((next (+ at (* (- goal at) (min 1.0 (* 22.0 (frame-time)))))))
+    (cond ((< (abs (- goal next)) 0.7) goal)
+          (t (request-frame) next))))
+
+(defun save-screenshot (path)
+  "Write what the window shows after this frame to the PNG file PATH."
+  (push path (win-screenshots (the-window)))
+  nil)
+
+(defun canvas-image (canvas)
+  "A new image of what was on CANVAS when the last frame was shown. This is how to
+read a canvas while a window is open: see MAKE-CANVAS."
+  (backend-read (win-backend (the-window)) canvas))
+
+;;; What is kept from one frame to the next belongs to a window. Its input,
+;;; draw list and atlas are in the window itself. The libraries above keep
+;;; more, as raclette.ui keeps where its panes are, in variables of their own,
+;;; which they name with KEEP-BY-WINDOW. A window in memory has its own values
+;;; of those, so a test neither sees what another left behind nor disturbs a
+;;; window that is open. The one window on the desktop uses the values the
+;;; variables have everywhere, so that a program can get things ready before
+;;; it opens the window, and a REPL can look at them while it is open.
+
+(defvar *open* nil "The window that RUN has open, or nil; there can be one at a time.")
+
+(defvar *kept* '()
+  "The variables that a window in memory has values of its own of, each with the function that makes one.")
+
+(defun keep-by-window (variable make)
+  "Give each window in memory its own value of VARIABLE, a symbol, made by the function MAKE of no arguments."
+  (setf *kept* (acons variable make (remove variable *kept* :key #'car)))
+  variable)
+
+(defun call-with-kept (function window)
+  "Call FUNCTION with the variables of *KEPT* as WINDOW has them."
+  (if (eq window *open*)
+      (funcall function)
+      (let ((variables (mapcar #'car *kept*)))
+        (progv variables (loop for (variable . make) in *kept*
+                               for kept = (assoc variable (win-kept window))
+                               collect (if kept (cdr kept) (funcall make)))
+          ;; The frame may have put a new value in a variable.
+          (unwind-protect (funcall function)
+            (setf (win-kept window) (loop for variable in variables
+                                          collect (cons variable (symbol-value variable)))))))))
+
+;;; Work handed over from other threads, such as a REPL, to the window on the
+;;; desktop.
+
+(defvar *jobs* '())
+(defvar *jobs-lock* (bt:make-lock "raclette jobs"))
+
+(defun call-in-window (function)
+  "Have FUNCTION called in the thread of the window on the desktop, between two
+frames. Use it from a REPL to change what the frames also change."
+  (bt:with-lock-held (*jobs-lock*)
+    (setf *jobs* (append *jobs* (list function))))
+  nil)
+
+(defun do-jobs ()
+  (when *jobs*
+    (mapc #'funcall (bt:with-lock-held (*jobs-lock*) (shiftf *jobs* '())))))
+
+;;; One frame.
+
+(defun take-events (window events)
+  (begin-input (win-input window))
+  (dolist (event events)
+    (case (first event)
+      (:close (setf (win-closing window) t))
+      (:resize (destructuring-bind (width height density) (rest event)
+                 (setf (win-width window) width (win-height window) height
+                       (win-density window) (f32 density))))
+      (:focus (setf (win-focused window) t))
+      (:exposed)                        ; it has only to be drawn again, as it will be
+      (t (when (eq (first event) :focus-lost) (setf (win-focused window) nil))
+         (apply-event (win-input window) event)))))
+
+(defun pump-sound (window)
+  "Keep a little sound waiting to be heard. While a window is open on the
+desktop, the sound is its alone."
+  (when (and *voices* (or (null *open*) (eq window *open*)))
+    (let ((queued (backend-sound-queued (win-backend window))))
+      (if queued
+          (let ((missing (- (round (* +sample-rate+ (max 0.06 (* 2 (min 0.1 (win-dt window)))))) queued)))
+            (when (plusp missing)
+              (backend-queue-sound (win-backend window) (mix-sound missing))))
+          ;; Nobody hears it, but it still ends.
+          (mix-sound (round (* +sample-rate+ (min 0.5 (win-dt window)))))))))
+
+(defun draw-frame (window function)
+  "Call FUNCTION and draw what it asks for."
+  (when (atlas-full *atlas*) (empty-atlas *atlas*) (touch (atlas-image *atlas*)))
+  (reset-draw-list (win-draw-list window) (win-density window))
+  (setf (win-next-cursor window) :default)
+  (funcall function)
+  (unless (eq (win-cursor window) (win-next-cursor window))
+    (backend-set (win-backend window) :cursor (win-next-cursor window))
+    (setf (win-cursor window) (win-next-cursor window)))
+  (backend-draw (win-backend window) (win-draw-list window) (win-width window) (win-height window)))
+
+(defun draw-frame-or-not (window function)
+  "Draw a frame of WINDOW with FUNCTION; true if it was drawn. An error in
+FUNCTION can be put right while the window waits."
+  (loop
+    (restart-case (return (progn (draw-frame window function) t))
+      (retry-frame ()
+        :report "Draw the frame again, with the definitions there are now.")
+      (skip-frame ()
+        :report "Give up on this frame and go on with the next."
+        (return nil))
+      (close-window ()
+        :report "Close the window."
+        (setf (win-closing window) t)
+        (return nil)))))
+
+(defun step-window (window function events dt)
+  "Take EVENTS, let DT seconds pass, and draw one frame of WINDOW with FUNCTION.
+An error in FUNCTION can be put right while the window waits: the restarts are
+RETRY-FRAME, SKIP-FRAME and CLOSE-WINDOW."
+  (let ((*window* window) (*input* (win-input window)) (*draw-list* (win-draw-list window))
+        (*atlas* (win-atlas window)))
+    (flet ((draw ()
+             (take-events window events)
+             (setf (win-dt window) (f32 dt)
+                   (aref (win-dts window) (mod (win-frames window) 60)) (f32 dt))
+             (incf (win-time window) dt)
+             (when (eq window *open*) (do-jobs))
+             (when (draw-frame-or-not window function)
+               ;; Screenshots are taken before the picture is shown: afterwards it may be gone.
+               (dolist (path (shiftf (win-screenshots window) '()))
+                 (save-image (backend-read (win-backend window) nil) path))
+               (backend-show (win-backend window)))
+             (pump-sound window)
+             (incf (win-frames window))))
+      (call-with-kept #'draw window))
+    window))
+
+;;; Windows on the desktop.
+
+(defun now ()
+  (/ (float (get-internal-real-time) 1d0) internal-time-units-per-second))
+
+(defun run-frames (window function fps idle)
+  "Draw frames of WINDOW with FUNCTION until it closes. FPS and IDLE are as for RUN."
+  (loop with before = (now)
+        with settling = 3               ; frames drawn after something happened
+        until (win-closing window)
+        do (let* ((quiet (and idle (<= settling 0) (<= (win-wanted window) 0) (null *voices*) (null *jobs*)))
+                  (events (backend-events (win-backend window) (if quiet 0.1 0.0))))
+             (when events (setf settling 3))
+             (when (or (not quiet) events (plusp (win-wanted window)) *jobs*)
+               (let ((dt (- (now) before)))
+                 (when (and fps (< dt (/ 1d0 fps)))
+                   (sleep (- (/ 1d0 fps) dt)))
+                 (let ((time (now)))
+                   (step-window window function events (if quiet (/ 60d0) (- time before)))
+                   (setf before time)))
+               (decf settling)
+               (when (plusp (win-wanted window)) (decf (win-wanted window)))))))
+
+(defun run (function &key (title "raclette") (width 800) (height 450) (resizable t) fps (vsync t) idle
+                       (samples 4))
+  "Open a window and call FUNCTION, of no arguments, for each frame, until the
+window is closed. FUNCTION draws the whole window every time. Give the name of a
+function, as in (run 'frame), and it can be redefined while the window is open.
+
+TITLE, WIDTH, HEIGHT and RESIZABLE are about the window. FPS limits the frames
+drawn a second; with VSYNC the screen does. IDLE, for tools more than for games,
+draws only when something happens or REQUEST-FRAME was called. SAMPLES smooths
+edges in space.
+
+RUN returns when the window closes. On macOS it must be called in the first
+thread of the process; START calls it in a new one."
+  (when *open* (error "A window is open already. Close it first, or redefine the function it calls."))
+  (let* ((window (make-window :title title))
+         (*window* window))
+    (setf *open* window)
+    (unwind-protect
+         (progn
+           (setf (win-backend window)
+                 (open-desktop title width height :resizable resizable :vsync vsync :samples samples))
+           (unwind-protect (run-frames window function fps idle)
+             (backend-close (win-backend window))
+             (setf *voices* '())))
+      (setf *open* nil)))
+  nil)
+
+(defmacro with-window ((&rest options &key &allow-other-keys) &body body)
+  "Open a window and run BODY for each frame. OPTIONS are those of RUN. Good for
+trying something out; RUN with the name of a function lets it be redefined."
+  `(run (lambda () ,@body) ,@options))
+
+(defun start (function &rest options)
+  "Call RUN in a new thread, so that the REPL stays free, and return the thread."
+  #+darwin
+  (error "macOS lets only the first thread of a process open windows. Use dev.lisp, or call RUN there.")
+  (when *open* (error "A window is open already."))
+  (bt:make-thread (lambda () (apply #'run function options)) :name "raclette window"))
+
+;;; Windows in memory.
+
+(defstruct (offscreen (:copier nil))
+  "The backend of a window that is only an image."
+  (image nil :type image)
+  (clipboard "" :type string)
+  (settings '() :type list))            ; what BACKEND-SET was told
+
+(defmethod backend-events ((backend offscreen) seconds) (declare (ignore seconds)) '())
+(defmethod backend-draw ((backend offscreen) draw-list width height)
+  (declare (ignore width height))
+  (render-software draw-list (offscreen-image backend)))
+(defmethod backend-show ((backend offscreen)) nil)
+(defmethod backend-read ((backend offscreen) canvas) (copy-image (or canvas (offscreen-image backend))))
+(defmethod backend-set ((backend offscreen) what value)
+  (when (eq what :clipboard) (setf (offscreen-clipboard backend) value))
+  (setf (getf (offscreen-settings backend) what) value))
+(defmethod backend-clipboard ((backend offscreen)) (offscreen-clipboard backend))
+(defmethod backend-sound-queued ((backend offscreen)) nil)
+(defmethod backend-queue-sound ((backend offscreen) samples) (declare (ignore samples)) nil)
+(defmethod backend-close ((backend offscreen)) nil)
+
+(defun make-offscreen-window (width height &key (density 1))
+  "A window that is only an image in memory, drawn without a graphics card. Use
+FRAME to draw in it. What raclette.ui and raclette.layout remember, they
+remember for each such window apart."
+  (make-window :width width :height height :density (f32 density) :title "offscreen"
+               :backend (make-offscreen :image (make-image (round (* width density)) (round (* height density))
+                                                           :color +black+))))
+
+(defun frame (window function &rest events)
+  "Draw a frame of the offscreen WINDOW with FUNCTION, after EVENTS, and return
+its image, which the next frame draws over. An event is a list such as
+(:mouse-move 10 20), (:mouse-down :left) or (:key-down :a): see APPLY-EVENT.
+A sixtieth of a second passes each time."
+  (step-window window function events (/ 60d0))
+  (offscreen-image (win-backend window)))
+
+(defmacro with-image ((width height &key (density 1)) &body body)
+  "Draw BODY on a new image of WIDTH by HEIGHT and return the image. This needs
+no window, display or library, so it works in tests and scripts."
+  `(frame (make-offscreen-window ,width ,height :density ,density) (lambda () ,@body)))

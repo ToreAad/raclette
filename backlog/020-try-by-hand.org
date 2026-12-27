@@ -1,0 +1,26 @@
+#+TITLE: 020 Use it by hand for a while
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Platforms and shipping
+:DEPENDS: 004
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+The tests use simulated events. Some things only a person can judge.
+
+* Scope
+- A gamepad, real sound, two screens of different density, the clipboard with other programs, dropping files
+- Redefining from SLY while a window runs
+
+* Acceptance criteria
+- What was tried is written in Results, and what was wrong has items
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- examples/
+
+* Results
+Not started.

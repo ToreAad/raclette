@@ -1,0 +1,27 @@
+#+TITLE: 001 Set up the project with Nix and ASDF
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Foundation
+:DEPENDS: 
+:CREATED: 2026-12-26
+:END:
+
+* Goal
+A project that is built, run and checked as clonsol is.
+
+* Scope
+- =flake.nix= with a development shell, packages, an app and checks
+- =justfile=, =dev.lisp=, =test.lisp=, =build.lisp=
+- =scripts/fetch-references.sh= for the C libraries
+
+* Acceptance criteria
+- =nix develop=, =nix run= and =nix flake check= work
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- ~/src/clonsol
+
+* Results
+=flake.nix=, =nix/examples.nix=, =nix/gl-fallback.nix=. SDL3 is found by =RACLETTE_SDL3=. The reference sources are raylib 6.2, raygui 5.0, Dear ImGui 1.93.1 (docking) and Clay 0.14. raygui was read but not ported: Dear ImGui covers what it does.
