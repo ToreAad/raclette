@@ -663,7 +663,7 @@ cross itself.
 
 ```text
 Draw a line of COLOR along the path and start a new one. If CLOSED, the line
-goes back to where it began.
+goes back to where it began. Corners are pointed, but very sharp ones are blunt.
 ```
 
 ### How things are drawn

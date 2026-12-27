@@ -193,43 +193,29 @@ On the numbers of an axis, only that axis."
 
 (defun draw-curve-line (curve first end x-of y-of width)
   "The line of CURVE from the point FIRST to before END, broken where there is no value."
-  (let ((last-x nil) (last-y nil) (dx 0.0) (dy 0.0))
-    (labels ((finish ()
-               (rl:stroke-path (curve-color curve) :thickness 1.75)
-               (setf last-x nil dx 0.0 dy 0.0))
-             (point (i)
-               (let ((x (funcall x-of (curve-x curve i))) (y (funcall y-of (curve-y curve i))))
-                 (when last-x
-                   (let ((new-dx (- x last-x)) (new-dy (- y last-y)))
-                     ;; Where a line turns back on itself, its two sides would meet and leave it
-                     ;; thin just at a peak. There it ends, and another begins.
-                     (when (minusp (+ (* dx new-dx) (* dy new-dy)))
-                       (rl:stroke-path (curve-color curve) :thickness 1.75)
-                       (rl:path-to last-x last-y))
-                     (setf dx new-dx dy new-dy)))
-                 (rl:path-to x y)
-                 (setf last-x x last-y y))))
-      (rl:path-begin)
-      (if (<= (- end first) (* 2 width))
-          (loop for i from first below end
-                do (if (curve-y curve i) (point i) (finish)))
-          ;; With more points than pixels, the least and the greatest in each column of
-          ;; pixels are enough, and no peak is lost.
-          (let ((column nil) (least nil) (most nil))
-            (flet ((finish-column ()
-                     (when least
-                       (point (min least most))
-                       (unless (= least most) (point (max least most))))
-                     (setf least nil most nil)))
-              (loop for i from first below end
-                    do (let ((y (curve-y curve i)) (now (floor (funcall x-of (curve-x curve i)))))
-                         (unless (eql now column) (finish-column) (setf column now))
-                         (cond ((null y) (finish-column) (finish))
-                               ((null least) (setf least i most i))
-                               ((< y (curve-y curve least)) (setf least i))
-                               ((> y (curve-y curve most)) (setf most i)))))
-              (finish-column))))
-      (finish))))
+  (flet ((finish () (rl:stroke-path (curve-color curve) :thickness 1.75))
+         (point (i) (rl:path-to (funcall x-of (curve-x curve i)) (funcall y-of (curve-y curve i)))))
+    (rl:path-begin)
+    (if (<= (- end first) (* 2 width))
+        (loop for i from first below end
+              do (if (curve-y curve i) (point i) (finish)))
+        ;; With more points than pixels, the least and the greatest in each column of
+        ;; pixels are enough, and no peak is lost.
+        (let ((column nil) (least nil) (most nil))
+          (flet ((finish-column ()
+                   (when least
+                     (point (min least most))
+                     (unless (= least most) (point (max least most))))
+                   (setf least nil most nil)))
+            (loop for i from first below end
+                  do (let ((y (curve-y curve i)) (now (floor (funcall x-of (curve-x curve i)))))
+                       (unless (eql now column) (finish-column) (setf column now))
+                       (cond ((null y) (finish-column) (finish))
+                             ((null least) (setf least i most i))
+                             ((< y (curve-y curve least)) (setf least i))
+                             ((> y (curve-y curve most)) (setf most i)))))
+            (finish-column))))
+    (finish)))
 
 (defun draw-curve (curve xs x-of y-of width)
   "The points of CURVE between XS, and the lines to those just outside."

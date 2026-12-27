@@ -1,6 +1,6 @@
 #+TITLE: 022 More than one window
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DONE
 :EPIC: More of the originals
 :DEPENDS: 008
 :CREATED: 2026-12-26
@@ -22,4 +22,5 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 - reference/imgui/imgui.cpp, "Viewports"
 
 * Results
-Not started.
+Decided on 2026-12-27: no. One window is enough. Several would touch the backend, the loop and docking, and no program
+has asked for them.

@@ -1,6 +1,6 @@
 #+TITLE: 025 Lines that turn back on themselves
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DONE
 :EPIC: Drawing
 :DEPENDS: 002
 :CREATED: 2026-12-27
@@ -24,4 +24,8 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 - src/shapes.lisp, =joint= and =stroke-path=
 
 * Results
-Not started.
+- =stroke-path= ends both lines straight across at a corner under some 53 degrees and fills the gap up to a tip half
+  the thickness away: =sharp-p= in =src/shapes.lisp=. Wider corners are pointed as before
+- =plot= draws its lines in one go again, and =draw-lines= and =plot-lines= are right as well
+- Tested in =sharp-corners-are-as-thick-as-the-line=, against the same corner drawn as two lines
+- Where the two lines of a sharp corner lie over each other, a colour that is see-through is darker, as with two lines

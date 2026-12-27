@@ -88,6 +88,29 @@
     (is (near (area '(12 12 12 12) 4) (area 12 4) 6)))
   (is (near (* pi 900) (ink-area (lambda () (rl:draw-circle 50 50 30 rl:+black+))) 40)))
 
+(test sharp-corners-are-as-thick-as-the-line
+  (flet ((area (points thickness &rest options)
+           (ink-area (lambda () (apply #'rl:draw-lines points rl:+black+ :thickness thickness options)))))
+    ;; There and back again is a line, with half of a square on its end.
+    (is (near (+ 480 9) (area '(10 50 90 50 10 50) 6) 6))
+    (is (near (area '(10 50 90 50) 6) (area '(10 50 90 50 10 50) 6) 15))
+    ;; A narrow peak, up, down and to the side, drawn in one go and as two lines.
+    (dolist (points '((40 90 45 20 50 90) (50 90 45 20 40 90) (40 10 45 80 50 10) (10 40 80 45 10 50) (80 40 10 45 80 50)
+                      (20 20 80 80 26 14)))
+      (dolist (thickness '(1 2 6))
+        (let ((two (ink-area (lambda ()
+                               (rl:draw-lines (subseq points 0 4) rl:+black+ :thickness thickness)
+                               (rl:draw-lines (subseq points 2) rl:+black+ :thickness thickness)))))
+          (is (near two (area points thickness) (+ 2 (* 0.5 thickness thickness))) "~S, ~D thick" points thickness))))
+    ;; Closed, where the first corner is a sharp one.
+    (is (near (area '(45 20 50 90 40 90) 3 :closed t) (area '(50 90 40 90 45 20) 3 :closed t) 1))
+    ;; A corner of 60 degrees is still pointed.
+    (let ((image (rl:with-image (100 100)
+                   (rl:clear rl:+white+)
+                   (rl:draw-lines '(50 30 80 81.96 20 81.96) rl:+black+ :thickness 8 :closed t))))
+      (is (near-color rl:+black+ (rl:pixel image 50 25)))
+      (is (= rl:+white+ (rl:pixel image 50 18))))))
+
 (test alpha-blends
   (let ((image (rl:with-image (8 8) (rl:clear rl:+black+) (rl:draw-rectangle 0 0 8 8 #xFFFFFF80))))
     (is (near-color #x808080FF (rl:pixel image 4 4)))))

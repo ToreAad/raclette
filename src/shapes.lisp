@@ -140,8 +140,17 @@ that lines moved along it stay as far apart as they were."
   (let* ((x (* 0.5 (+ (aref normals (* 2 before)) (aref normals (* 2 i)))))
          (y (* 0.5 (+ (aref normals (1+ (* 2 before))) (aref normals (1+ (* 2 i))))))
          (square (+ (* x x) (* y y)))
-         (factor (if (> square 1e-6) (min (/ square) 4.0) 0.0)))
+         (factor (if (> square 1e-6) (min (/ square) 5.0) 0.0)))
     (values (* x factor) (* y factor))))
+
+(declaim (inline sharp-p))
+(defun sharp-p (normals before i)
+  "True if the corner between the lines BEFORE and I is so sharp, under some 53 degrees, that a point
+on it would stick far out. JOINT gives up there."
+  (declare (type f32-vector normals) (type fixnum before i))
+  (< (+ (* (aref normals (* 2 before)) (aref normals (* 2 i)))
+        (* (aref normals (1+ (* 2 before))) (aref normals (1+ (* 2 i)))))
+     -0.6))
 
 (defun turn (path i j k)
   "Twice the area of the triangle of the points I, J and K of PATH: positive if it
@@ -228,12 +237,62 @@ cross itself."
                 (corners a (1+ a) (1+ b) a (1+ b) b)))))))
     (path-begin)))
 
+(defun blunt-corner (x y ax ay bx by inner outer color)
+  "Fill the gap on the outside of a sharp corner at X, Y, up to a tip half the thickness away.
+AX, AY and BX, BY are the normals of the two lines, which end straight across."
+  (declare (type single-float x y ax ay bx by inner outer) (type color color))
+  (let* ((tx (- by ay)) (ty (- ax bx)) (length (sqrt (the (single-float 0.0) (+ (* tx tx) (* ty ty)))))
+         (tx (/ tx length)) (ty (/ ty length)) (white +white-spot+) (clear (logandc2 color 255))
+         (side (if (plusp (+ (* ax tx) (* ay ty))) 1.0 -1.0))
+         (ax (* side ax)) (ay (* side ay)) (bx (* side bx)) (by (* side by)))
+    (declare (type single-float tx ty side ax ay bx by))
+    (with-geometry (7 18)
+      (vertex x y 0.0 white white color)
+      (macrolet ((edge (dx dy)
+                   `(progn (vertex (+ x (* inner ,dx)) (+ y (* inner ,dy)) 0.0 white white color)
+                           (vertex (+ x (* outer ,dx)) (+ y (* outer ,dy)) 0.0 white white clear))))
+        (edge ax ay) (edge tx ty) (edge bx by))
+      (corners 0 1 3 0 3 5
+               1 2 4 1 4 3
+               3 4 6 3 6 5))))
+
+(declaim (inline line-before))
+(defun line-before (i n closed)
+  "The line that comes to the point I of N. An open path has none to its first point, and the one from it will do."
+  (declare (type fixnum i n))
+  (cond ((plusp i) (1- i)) (closed (1- n)) (t 0)))
+
+(defun stroke-lines (path normals n sharp closed inner outer color)
+  "Draw the lines between the N points of PATH. SHARP is how many of the corners are sharp: there
+each line ends straight across, and others share an end."
+  (declare (type f32-vector path normals) (type index n) (type fixnum sharp) (type single-float inner outer) (type color color))
+  (let ((white +white-spot+) (clear (logandc2 color 255)) (at 0))
+    (declare (type index at))
+    (with-geometry ((* 4 (+ n sharp)) (* 18 (if closed n (1- n))))
+      (macrolet ((across (dx dy)        ; four points, and AT is the first
+                   `(progn (vertex (+ x (* outer ,dx)) (+ y (* outer ,dy)) 0.0 white white clear)
+                           (vertex (+ x (* inner ,dx)) (+ y (* inner ,dy)) 0.0 white white color)
+                           (vertex (- x (* inner ,dx)) (- y (* inner ,dy)) 0.0 white white color)
+                           (vertex (- x (* outer ,dx)) (- y (* outer ,dy)) 0.0 white white clear)))
+                 (join (a b)
+                   `(dotimes (k 3)
+                      (corners (+ ,a k) (+ ,b k) (+ ,b k 1) (+ ,a k) (+ ,b k 1) (+ ,a k 1)))))
+        (dotimes (i n)
+          (let ((x (aref path (* 2 i))) (y (aref path (1+ (* 2 i)))) (before (line-before i n closed)))
+            (when (plusp i) (join (- at 4) at))
+            (cond ((sharp-p normals before i)
+                   (across (aref normals (* 2 before)) (aref normals (1+ (* 2 before))))
+                   (across (aref normals (* 2 i)) (aref normals (1+ (* 2 i))))
+                   (setf at (+ at 8)))
+                  (t (multiple-value-bind (dx dy) (joint normals before i) (across dx dy))
+                     (setf at (+ at 4))))))
+        (when closed (join (- at 4) 0))))))
+
 (defun stroke-path (color &key (thickness 1) closed)
   "Draw a line of COLOR along the path and start a new one. If CLOSED, the line
-goes back to where it began."
+goes back to where it began. Corners are pointed, but very sharp ones are blunt."
   (with-f32 (thickness)
-    (let* ((list *draw-list*) (path (draw-list-path list)) (n (draw-list-path-count list))
-           (white +white-spot+) (fringe (fringe))
+    (let* ((list *draw-list*) (path (draw-list-path list)) (n (draw-list-path-count list)) (fringe (fringe))
            ;; A line thinner than a pixel is a pixel wide and fainter.
            (color (if (< thickness fringe) (fade color (/ thickness fringe)) color))
            (inner (* 0.5 (max 0.0 (- thickness fringe)))) (outer (+ inner fringe)))
@@ -241,22 +300,16 @@ goes back to where it began."
       (when closed (setf n (closed-count path n)))
       (when (and (>= n 2) (plusp (alpha color)))
         (use-atlas)
-        (let ((normals (path-normals list n closed)) (clear (logandc2 color 255))
-              (lines (if closed n (1- n))))
-          (declare (type f32-vector normals) (type fixnum lines))
-          (with-geometry ((* 4 n) (* 18 lines))
-            (dotimes (i n)
-              (multiple-value-bind (dx dy)
-                  (joint normals (cond ((plusp i) (1- i)) (closed (1- n)) (t 0)) i)
-                (let ((x (aref path (* 2 i))) (y (aref path (1+ (* 2 i)))))
-                  (vertex (+ x (* outer dx)) (+ y (* outer dy)) 0.0 white white clear)
-                  (vertex (+ x (* inner dx)) (+ y (* inner dy)) 0.0 white white color)
-                  (vertex (- x (* inner dx)) (- y (* inner dy)) 0.0 white white color)
-                  (vertex (- x (* outer dx)) (- y (* outer dy)) 0.0 white white clear))))
-            (dotimes (i lines)
-              (let ((a (* 4 i)) (b (if (= (1+ i) n) 0 (* 4 (1+ i)))))
-                (dotimes (k 3)
-                  (corners (+ a k) (+ b k) (+ b k 1) (+ a k) (+ b k 1) (+ a k 1))))))))
+        (let ((normals (path-normals list n closed)) (sharp 0))
+          (declare (type f32-vector normals) (type fixnum sharp))
+          (dotimes (i n)
+            (let ((before (line-before i n closed)))
+              (when (sharp-p normals before i)
+                (incf sharp)
+                (blunt-corner (aref path (* 2 i)) (aref path (1+ (* 2 i)))
+                              (aref normals (* 2 before)) (aref normals (1+ (* 2 before)))
+                              (aref normals (* 2 i)) (aref normals (1+ (* 2 i))) inner outer color))))
+          (stroke-lines path normals n sharp closed inner outer color)))
       (path-begin))))
 
 (defun finish-path (color outline)

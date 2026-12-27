@@ -1,6 +1,6 @@
 #+TITLE: 021 OGG, FLAC or MP3
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DONE
 :EPIC: More of the originals
 :DEPENDS: 005
 :CREATED: 2026-12-26
@@ -22,4 +22,5 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 - reference/raylib/src/external/stb_vorbis.c
 
 * Results
-Not started.
+Decided on 2026-12-27: no. WAV is enough for effects, and =make-sound-stream= (027) plays what a program decodes by
+itself, so a long piece can play without raclette reading more formats.
