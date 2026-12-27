@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>raclette</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #16181d; color: #d8dbe2; font: 15px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  nav { padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  nav a { color: #8fb1f5; text-decoration: none; }
+  nav a[aria-current] { color: #fff; font-weight: 600; }
+  main { flex: 1; min-height: 0; overflow: hidden; }
+  canvas { display: block; }
+  #message { padding: 24px; white-space: pre-wrap; font-family: ui-monospace, monospace; }
+</style>
+<nav></nav>
+<main><canvas id="raclette"></canvas><div id="message">Loading…</div></main>
+<script type="module">
+  import create from "./raclette-web.js";
+  import { open } from "./raclette.js";
+
+  const names = ["hello", "shapes", "bricks", "paint", "space", "shader", "widgets", "tasks", "page", "sounds", "signals"];
+  const asked = new URLSearchParams(location.search).get("example");
+  const name = names.includes(asked) ? asked : "widgets";
+  for (const each of names) {
+    const link = Object.assign(document.createElement("a"), { href: "?example=" + each, textContent: each });
+    if (each === name) link.setAttribute("aria-current", "page");
+    document.querySelector("nav").append(link);
+  }
+  const message = document.querySelector("#message");
+  const say = (text) => { message.textContent = text; message.hidden = false; };
+  window.raclette = await open(create, document.querySelector("canvas"), `raclette-examples.${name}:main`,
+    { onerror: say, onclose: () => say("The window was closed.") });
+  if (message.textContent === "Loading…") message.hidden = true;
+</script>
+</html>

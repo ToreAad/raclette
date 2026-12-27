@@ -7,6 +7,9 @@
 (deftype f32 () 'single-float)
 (deftype u8 () '(unsigned-byte 8))
 (deftype u32 () '(unsigned-byte 32))
+(deftype index ()
+  "A place in a vector, or a count of vertices: so small that a few sums of them are fixnums on any machine."
+  '(unsigned-byte 26))
 (deftype f32-vector () '(simple-array single-float (*)))
 (deftype u8-vector () '(simple-array (unsigned-byte 8) (*)))
 (deftype u32-vector () '(simple-array (unsigned-byte 32) (*)))

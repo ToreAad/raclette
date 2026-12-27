@@ -55,9 +55,9 @@
                       (remove "reference" (uiop:directory-files (asdf:system-relative-pathname "raclette" "docs/") "*.md")
                               :key #'pathname-name :test #'string=)))
     (let ((*package* (make-package (format nil "DOCUMENT-~A" (pathname-name path)) :use '(#:cl))))
-      (sb-ext:add-package-local-nickname "RL" "RACLETTE")
-      (sb-ext:add-package-local-nickname "UI" "RACLETTE.UI")
-      (sb-ext:add-package-local-nickname "LAY" "RACLETTE.LAYOUT")
+      (#+sbcl sb-ext:add-package-local-nickname #+ecl ext:add-package-local-nickname "RL" "RACLETTE")
+      (#+sbcl sb-ext:add-package-local-nickname #+ecl ext:add-package-local-nickname "UI" "RACLETTE.UI")
+      (#+sbcl sb-ext:add-package-local-nickname #+ecl ext:add-package-local-nickname "LAY" "RACLETTE.LAYOUT")
       (loop for text in (code-blocks path) for i from 1
             do (is (null (nth-value 1 (ignore-errors (run-block text) t)))
                    "Block ~D of ~A: ~A" i (file-namestring path)

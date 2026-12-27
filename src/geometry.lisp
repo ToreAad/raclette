@@ -141,7 +141,8 @@
   "The four coordinates M moves X, Y, Z to, as values."
   (declare (type mat4 m) (type single-float x y z))
   (macrolet ((row (r)
-               `(+ (* (aref m ,r) x) (* (aref m ,(+ r 4)) y) (* (aref m ,(+ r 8)) z) (aref m ,(+ r 12)))))
+               (flet ((m (i) `(the single-float (aref m ,i))))
+                 `(+ (* ,(m r) x) (* ,(m (+ r 4)) y) (* ,(m (+ r 8)) z) ,(m (+ r 12))))))
     (values (row 0) (row 1) (row 2) (row 3))))
 
 (defun transform-point (matrix point)

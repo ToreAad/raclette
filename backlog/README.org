@@ -53,6 +53,7 @@ works, and =AGENTS.md= how to work on it.
 | [[file:018-macos-windows.org][018]] | TODO | Try macOS and Windows |
 | [[file:019-reproducible-first-release.org][019]] | TODO | A first version for others |
 | [[file:020-try-by-hand.org][020]] | TODO | Use it by hand for a while |
+| [[file:026-web-page.org][026]] | DONE | In a web page |
 
 * More of the originals
 | Item | Status | Title |

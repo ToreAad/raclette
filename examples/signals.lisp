@@ -28,13 +28,19 @@
     (setf (fill-pointer column) +most+))
   (vector-push-extend value column))
 
+(defun memory-in-use ()
+  "How many octets Lisp uses."
+  #+sbcl (sb-kernel:dynamic-usage)
+  #+ecl (nth-value 0 (si:gc-stats nil))
+  #-(or sbcl ecl) 0)
+
 (defun measure (time)
   "What instruments would tell at TIME. The one for the flow falls out now and then."
   (flet ((noise (size) (- (random size) (/ size 2))))
     (add-sample *times* time)
     (add-sample *pressures* (+ 4 (sin (* 1.3 time)) (* 0.4 (sin (* 5.1 time))) (noise 0.15)))
     (add-sample *flows* (when (< (mod time 7) 6.5) (+ 2 (* 0.8 (cos (* 0.7 time))) (noise 0.1))))
-    (add-sample *memory* (/ (sb-kernel:dynamic-usage) 1e6))))
+    (add-sample *memory* (/ (memory-in-use) 1e6))))
 
 (defun latest (column) (aref column (1- (length column))))
 

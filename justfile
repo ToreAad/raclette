@@ -21,6 +21,15 @@ test:
 test-gl:
     nix develop -c sbcl --noinform --non-interactive --no-userinit --load tests/gl.lisp
 
+# Build the examples as a web page and open it on http://localhost:8080
+web:
+    nix build .#web -o result-web
+    nix shell nixpkgs#python3 -c python3 -m http.server 8080 --bind 127.0.0.1 --directory result-web
+
+# Use the web page in headless Chromium
+test-web:
+    nix build -L --no-link .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).web
+
 # Draw the pictures in docs/images
 pictures:
     nix develop -c sbcl --noinform --non-interactive --no-userinit --load scripts/example-pictures.lisp

@@ -20,7 +20,7 @@
   "Add the point X, Y to the path of the draw list LIST."
   (declare (type draw-list list) (type single-float x y))
   (let* ((n (draw-list-path-count list)) (at (* 2 n)) (path (draw-list-path list)))
-    (declare (type f32-vector path) (type (integer 0 #.(ash 1 40)) n at))
+    (declare (type f32-vector path) (type index n at))
     (when (> (+ at 2) (length path))
       (setf path (grown path (+ at 2)) (draw-list-path list) path))
     ;; A point on top of the last one has no direction to it, and is left out.
@@ -146,7 +146,7 @@ that lines moved along it stay as far apart as they were."
 (defun turn (path i j k)
   "Twice the area of the triangle of the points I, J and K of PATH: positive if it
 goes clockwise, negative if not."
-  (declare (type f32-vector path) (type (unsigned-byte 32) i j k))
+  (declare (type f32-vector path) (type index i j k))
   (let ((x (aref path (* 2 i))) (y (aref path (1+ (* 2 i)))))
     (- (* (- (aref path (* 2 j)) x) (- (aref path (1+ (* 2 k))) y))
        (* (- (aref path (* 2 k)) x) (- (aref path (1+ (* 2 j))) y)))))
@@ -167,7 +167,7 @@ the first point to all the others fill it, as they do if it has no dents."
 (defun ear-p (path next a b c sign)
   "True if the triangle of the points A, B and C, which follow each other, is inside
 the path, so that it can be cut off. NEXT holds the point after each that is left."
-  (declare (type f32-vector path) (type u32-vector next) (type single-float sign) (type (unsigned-byte 32) a b c))
+  (declare (type f32-vector path) (type u32-vector next) (type single-float sign) (type index a b c))
   (let ((area (* sign (turn path a b c))))
     (cond ((minusp area) nil)
           ((zerop area))                ; a point on a straight line
@@ -182,10 +182,10 @@ the path, so that it can be cut off. NEXT holds the point after each that is lef
 (defun cut-ears (path n clockwise)
   "The corners of triangles that fill the N points of PATH, three for each. They are
 found by cutting off one corner after another that has nothing else in it."
-  (declare (type f32-vector path) (type (unsigned-byte 32) n))
+  (declare (type f32-vector path) (type index n))
   (let ((next (make-u32-vector n)) (triangles (make-u32-vector (* 3 (- n 2)))) (sign (if clockwise 1.0 -1.0))
         (left n) (a (1- n)) (missed 0) (at 0))
-    (declare (type fixnum left missed at) (type (unsigned-byte 32) a))
+    (declare (type fixnum left missed at) (type index a))
     (dotimes (i n) (setf (aref next i) (if (= (1+ i) n) 0 (1+ i))))
     (loop while (> left 2)
           do (let* ((b (aref next a)) (c (aref next b)))
@@ -205,7 +205,7 @@ found by cutting off one corner after another that has nothing else in it."
 cross itself."
   (let* ((list *draw-list*) (path (draw-list-path list)) (n (closed-count path (draw-list-path-count list)))
          (white +white-spot+))
-    (declare (type color color) (type f32-vector path) (type (unsigned-byte 32) n))
+    (declare (type color color) (type f32-vector path) (type index n))
     (when (and (>= n 3) (plusp (alpha color)))
       (use-atlas)
       (multiple-value-bind (clockwise fan) (path-shape path n)
@@ -221,7 +221,7 @@ cross itself."
                   (vertex (+ x dx) (+ y dy) 0.0 white white clear))))
             (if triangles
                 (loop for i across triangles do (corner (* 2 i)))
-                (loop for i of-type (unsigned-byte 32) from 2 below n
+                (loop for i of-type index from 2 below n
                       do (corners 0 (* 2 (1- i)) (* 2 i))))
             (dotimes (i n)
               (let ((a (* 2 i)) (b (if (= (1+ i) n) 0 (* 2 (1+ i)))))
@@ -237,7 +237,7 @@ goes back to where it began."
            ;; A line thinner than a pixel is a pixel wide and fainter.
            (color (if (< thickness fringe) (fade color (/ thickness fringe)) color))
            (inner (* 0.5 (max 0.0 (- thickness fringe)))) (outer (+ inner fringe)))
-      (declare (type color color) (type f32-vector path) (type (unsigned-byte 32) n) (type single-float inner outer fringe))
+      (declare (type color color) (type f32-vector path) (type index n) (type single-float inner outer fringe))
       (when closed (setf n (closed-count path n)))
       (when (and (>= n 2) (plusp (alpha color)))
         (use-atlas)
@@ -315,7 +315,7 @@ here at every point, which makes it many times quicker."
                        (psetf dx (- (* dx turn-x) (* dy turn-y))
                               dy (+ (* dx turn-y) (* dy turn-x)))))))
         (unless outline
-          (loop for i of-type (unsigned-byte 32) from 2 below n
+          (loop for i of-type index from 2 below n
                 do (corners 0 (* 2 (1- i)) (* 2 i))))
         (dotimes (i n)
           (let ((a (* each i)) (b (if (= (1+ i) n) 0 (* each (1+ i)))))

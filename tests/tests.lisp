@@ -1,7 +1,7 @@
 (defpackage #:raclette-tests
   (:use #:cl #:fiveam)
   (:local-nicknames (#:rl #:raclette) (#:ui #:raclette.ui) (#:lay #:raclette.layout)
-                    (#:workbench #:raclette-examples.workbench)))
+                    #+sbcl (#:workbench #:raclette-examples.workbench)))
 (in-package #:raclette-tests)
 
 (def-suite raclette)
@@ -26,7 +26,7 @@
   (is (round-trip #()))
   (is (round-trip #(1)))
   (is (round-trip (make-array 100000 :initial-element 7)))
-  (is (round-trip (let ((state (sb-ext:seed-random-state 1))) (loop repeat 70000 collect (random 256 state)))))
+  (is (round-trip (let ((state #+sbcl (sb-ext:seed-random-state 1) #-sbcl (make-random-state t))) (loop repeat 70000 collect (random 256 state)))))
   (is (round-trip (loop for i below 50000 collect (mod (* i (floor i 7)) 256)))))
 
 (test png-round-trip
@@ -872,6 +872,16 @@ layout remember belongs to the window, so that is where to ask for it."
 
 (in-suite raclette)
 
+(test a-backend-can-draw-the-frames-itself
+  ;; As a web page does, which calls Lisp for each frame instead of being called.
+  (let* ((window (rl:make-offscreen-window 20 20)) (drawn 0)
+         (step (rl::frame-stepper window (lambda () (when (= 3 (incf drawn)) (rl:close-window))) nil nil)))
+    (is (funcall step))
+    (is (= 1 drawn))
+    (is (funcall step))
+    (is (not (funcall step)))
+    (is (= 3 drawn))))
+
 (test everything-exported-is-documented
   (dolist (package '(#:raclette #:raclette.ui #:raclette.layout))
     (do-external-symbols (symbol package)
@@ -885,6 +895,7 @@ layout remember belongs to the window, so that is where to ask for it."
   "Wait until FUNCTION returns true, but not for ever."
   (loop repeat 500 thereis (funcall function) do (sleep 0.01)))
 
+#+sbcl ; the workbench is a debugger for SBCL
 (test the-workbench-debugs
   (flet ((stop () workbench::*stop*)
          (choose (name)
@@ -907,6 +918,6 @@ layout remember belongs to the window, so that is where to ask for it."
     (is (null workbench::*breakpoints*))))
 
 (test every-example-draws
-  (dolist (name '(#:hello #:shapes #:bricks #:paint #:space #:shader #:widgets #:tasks #:page #:sounds #:signals #:workbench))
+  (dolist (name '(#:hello #:shapes #:bricks #:paint #:space #:shader #:widgets #:tasks #:page #:sounds #:signals #+sbcl #:workbench))
     (let ((window (rl:make-offscreen-window 900 600)) (frame (uiop:find-symbol* '#:frame (format nil "RACLETTE-EXAMPLES.~A" name))))
       (finishes (dotimes (i 5) (rl:frame window frame '(:mouse-move 200 200)))))))

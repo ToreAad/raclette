@@ -86,7 +86,7 @@
 ;;; A box is known again in the next frame by its id: that of the name a
 ;;; program gave it, or else of where it is among the boxes around it.
 
-(defun mix (a b) (logand #x3FFFFFFFFFFFFFF (+ (* 31 a) b)))
+(defun mix (a b) (logand most-positive-fixnum (+ (* 31 a) b)))
 
 (defun named-id (name)
   "The id of the box that a program calls NAME."

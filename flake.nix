@@ -40,6 +40,8 @@
           touch $out
         '';
 
+      webPage = pkgs: options: import ./nix/web.nix pkgs options;
+
       # OpenGL without a screen or a graphics card: Mesa draws on the processor.
       headless = pkgs: {
         RACLETTE_SDL3 = sdl pkgs;
@@ -61,7 +63,13 @@
         };
         examples = pkgs.callPackage ./nix/examples.nix { lisp = devSbcl pkgs; sdl = sdl pkgs; };
         default = examples;
+        # The examples as a web page, and the ECL it is made with: see docs/web.md.
+        web = webPage pkgs { };
+        ecl-wasm = pkgs.callPackage ./nix/ecl-wasm.nix { };
       });
+
+      # A web page of a program of your own: (raclette.lib.webPage pkgs { name = ...; system = ...; src = ...; })
+      lib = { inherit webPage; };
 
       # nix run . -- workbench
       apps = forAllSystems (pkgs: {
@@ -107,6 +115,19 @@
             touch $out
           '';
         } // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          # The examples, used a little in a web page in Chromium.
+          web = pkgs.runCommand "raclette-web-check" {
+            nativeBuildInputs = [ pkgs.nodejs ];
+            PLAYWRIGHT_MODULE = "${pkgs.playwright-driver}";
+            PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
+            LD_LIBRARY_PATH = nixpkgs.lib.makeLibraryPath [ pkgs.libglvnd pkgs.mesa ];
+            inherit (headless pkgs) LIBGL_ALWAYS_SOFTWARE __EGL_VENDOR_LIBRARY_FILENAMES;
+          } ''
+            export HOME=$TMPDIR
+            node ${./web/check.mjs} ${self.packages.${system}.web}
+            touch $out
+          '';
+
           # OpenGL draws what the software renderer draws.
           opengl = check pkgs "opengl" (headless pkgs) "sbcl --noinform --non-interactive --no-userinit --load tests/gl.lisp";
 

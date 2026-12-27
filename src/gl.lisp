@@ -1,9 +1,10 @@
 (in-package #:raclette)
 
-;;; OpenGL 3.3 draws the window that sdl.lisp opens. Draw lists do the
-;;; thinking; what is left is to hand over three arrays and draw each command.
+;;; OpenGL 3.3 draws the window that sdl.lisp opens, or in a web page, WebGL 2,
+;;; its near twin, the canvas that web/window.lisp finds. Draw lists do the thinking;
+;;; what is left is to hand over three arrays and draw each command.
 
-(defun find-gl-function (name) (sdl-gl-get-proc-address name))
+#+emscripten (ffi:clines "#include \"web/raclette.h\"")
 
 (defmacro define-gl (&body functions)
   `(progn
@@ -140,7 +141,7 @@
 }
 "))
 
-(defvar *vertex-source* "#version 330 core
+(defvar *vertex-source* (concatenate 'string *glsl-version* "
 in vec3 vertex_position; in vec2 vertex_texel; in uint vertex_color;
 uniform mat4 matrix; uniform vec2 image_size;
 out vec4 tint; out vec2 place; out vec2 where;
@@ -151,15 +152,15 @@ void main() {
   where = vertex_position.xy;
   gl_Position = matrix * vec4(vertex_position, 1.0);
 }
-")
+"))
 
-(defvar *fragment-frame* "#version 330 core
+(defvar *fragment-frame* (concatenate 'string *glsl-version* "
 in vec4 tint; in vec2 place; in vec2 where; out vec4 result;
 uniform sampler2D raclette_image; uniform float time; uniform vec2 resolution;
 #line 1
 ~A
 void main() { result = effect(tint, raclette_image, place, where); }
-")
+"))
 
 (defun compile-shader-part (type source shown)
   (let ((shader (gl-create-shader type)))
@@ -226,7 +227,7 @@ void main() { result = effect(tint, raclette_image, place, where); }
 (defun open-desktop (title width height &key resizable vsync samples)
   "Open a window on the desktop; return its backend."
   (with-foreign-floats ()
-    (let ((desktop (open-sdl-window title width height :resizable resizable :vsync vsync :samples samples)))
+    (let ((desktop (open-native-window title width height :resizable resizable :vsync vsync :samples samples)))
       (setf (desktop-vertex-array desktop) (gl-name #'gl-gen-vertex-arrays)
             (desktop-buffers desktop) (loop repeat 3 collect (gl-name #'gl-gen-buffers)))
       (gl-bind-vertex-array (desktop-vertex-array desktop))
@@ -243,7 +244,7 @@ void main() { result = effect(tint, raclette_image, place, where); }
         (gl-bind-buffer +gl-element-array-buffer+ indices))
       (gl-pixel-store-i +gl-unpack-alignment+ 4)
       (gl-depth-func +gl-lequal+)
-      (show-sdl-window desktop)
+      (show-native-window desktop)
       desktop)))
 
 ;;; Images on the graphics card.
@@ -382,7 +383,7 @@ void main() { result = effect(tint, raclette_image, place, where); }
 (defmethod backend-show ((desktop desktop))
   (with-foreign-floats ()
     (gl-bind-framebuffer +gl-framebuffer+ 0)
-    (sdl-gl-swap-window (desktop-window desktop))))
+    (swap-native-window desktop)))
 
 (defmethod backend-read ((desktop desktop) canvas)
   (with-foreign-floats ()
@@ -406,4 +407,4 @@ void main() { result = effect(tint, raclette_image, place, where); }
 (defmethod backend-close ((desktop desktop))
   (with-foreign-floats ()
     (keep-canvases desktop)
-    (close-sdl-window desktop)))
+    (close-native-window desktop)))

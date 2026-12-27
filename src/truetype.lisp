@@ -218,7 +218,7 @@ quadratic curves, is made of."
 how much of the row it crosses, negative for a line that goes up, and AT is where the
 row begins. COVER gets the area to the right of the line in each pixel the line is
 in, and BEYOND what every pixel to the right of those gets."
-  (declare (type f32-vector cover beyond) (type (integer 0 #.(ash 1 40)) at) (type single-float height)
+  (declare (type f32-vector cover beyond) (type index at) (type single-float height)
            (type (single-float 0.0 1e6) left right))
   (let ((first (the fixnum (truncate left))) (last (the fixnum (truncate right))))
     (declare (type (integer 0 1000000) first last))

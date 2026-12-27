@@ -12,8 +12,8 @@ How raclette works inside, and why it is as it is. For how to use it, see
    functions is complete, it should need care only when the world around it changes.
 4. **Pleasant.** Good looks without settings, live redefinition, restarts instead of crashes.
 
-This rules some things out. There is no other backend than SDL3 and OpenGL 3.3, no plugin
-system, no scene graph, no configuration files, no compatibility with the C interfaces.
+This rules some things out. There is no other backend than SDL3 with OpenGL 3.3, and a web page
+with its near twin, WebGL 2; no plugin system, no scene graph, no configuration files, no compatibility with the C interfaces.
 
 ## The layers
 
@@ -29,6 +29,7 @@ system, no scene graph, no configuration files, no compatibility with the C inte
      software          gl                              two ways to draw them
          |              |
    an image array    sdl  -->  SDL3, OpenGL            all the foreign code
+              web/window  -->  a page, WebGL           or this, in a browser
 ```
 
 `raclette.asd` lists the files in the order they build on each other. `raclette.ui` and
@@ -80,6 +81,25 @@ the two meet, in `open-desktop`. A shader, as programs see it, is a structure wi
 - OpenGL functions come from `SDL_GL_GetProcAddress`, so no OpenGL library is named.
 - The numbers of both libraries have the names their headers give them, `+gl-...+` and
   `+sdl-...+`; the events of SDL are a table of numbers and names.
+
+## In a web page
+
+ECL and Emscripten make WebAssembly of the same source: [docs/web.md](docs/web.md) says how to use
+it. `web/window.lisp` takes the place of `sdl.lisp`, and all else is shared, `gl.lisp` too, since WebGL 2 has the
+functions of OpenGL under the same names. There `define-foreign` compiles a call instead of looking one up.
+
+- **The software renderer is not used there.** Compiled by ECL it takes from 50 to 1500 ms a frame. To
+  make the draw list takes from 0.3 to 10, and to draw it is the graphics card's work.
+- **The page calls Lisp,** once for each frame of the screen, and hands over the events as text, written as
+  `apply-event` wants them. `run` makes a function that draws the next frame, and `backend-loop`
+  either calls it until the window closes or leaves it to the page.
+- **No library comes along.** `web/shims.lisp` has the few functions of CFFI, trivial-garbage,
+  bordeaux-threads, ASDF and UIOP that are used, on top of ECL.
+- **`web/compile.lisp`** compiles each file with the ECL of this machine, and loads it there too, since later
+  files need its macros. So a macro is expanded here, where `#+emscripten` does not hold when it is read.
+- **Declarations matter more than in SBCL.** ECL believes them only at safety 0, and without them makes
+  objects of floats and of integers over 30 bits. So places in vectors are of the type `index`,
+  ids have 29 bits there, and `with-geometry` puts its code in line.
 
 ## Lifetimes
 

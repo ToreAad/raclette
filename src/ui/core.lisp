@@ -115,10 +115,20 @@ own; the window on the desktop has this one.")
   (or (gethash object *object-numbers*)
       (setf (gethash object *object-numbers*) (incf *object-counter*))))
 
+(defconstant +id-mask+ #+emscripten #x1FFFFFFF #-emscripten #xFFFFFFFF
+  "The bits of an id: 32, or as many as a fixnum has in a web page, where a word is 32 bits.")
+
 (declaim (inline mix-id))
 (defun mix-id (id number)
   (declare (type fixnum id number))
-  (logand #xFFFFFFFF (* 16777619 (logxor (logand id #xFFFFFFFF) (logand number #xFFFFFFFF)))))
+  (logand +id-mask+ (* 16777619 (logxor (logand id +id-mask+) (logand number +id-mask+)))))
+
+;; The product is too large for a fixnum in a web page, but C lets go of what is too much.
+#+ecl
+(define-compiler-macro mix-id (id number)
+  `(ffi:c-inline (,id ,number +id-mask+) (:fixnum :fixnum :fixnum) :fixnum
+                 "(cl_fixnum)(((uint64_t)16777619 * (((uint64_t)#0 ^ (uint64_t)#1) & #2)) & #2)"
+                 :one-liner t :side-effects nil))
 
 (defun make-id (thing &optional (id *id*))
   "The id for THING inside ID. Strings, symbols, numbers and lists are the same

@@ -98,6 +98,14 @@ so two commands with the same state can be told by EQ."
       (setf (state-image state) image
             (draw-list-state list) state))))
 
+#+ecl
+(defmacro with-inline-functions (functions &body body)
+  "FLET for ECL, which would make an object of every number it gives to a local function."
+  `(macrolet ,(loop for (name parameters . body) in functions
+                    collect `(,name (&rest arguments)
+                              (list* 'let (mapcar #'list ',parameters arguments) ',body)))
+     ,@body))
+
 (defmacro with-geometry ((vertices indices) &body body)
   "Add VERTICES vertices and INDICES indices to *DRAW-LIST*. In BODY,
 (vertex x y z u v color) adds a vertex, and (corners i ...) adds indices that
@@ -114,9 +122,10 @@ count from the first vertex added here. BODY must add as many as it said."
             (,colors (setf (draw-list-colors ,list) (grown (draw-list-colors ,list) (+ ,base ,nv))))
             (,index-vector (setf (draw-list-indices ,list) (grown (draw-list-indices ,list) (+ ,end ,ni))))
             (,m (draw-list-transform ,list)) (,transformed (draw-list-transformed ,list)))
-       (declare (type (integer 0 #.(ash 1 40)) ,at ,end ,base ,nv ,ni)
+       (declare (type index ,at ,end ,base ,nv ,ni)
                 (type f32-vector ,floats) (type u32-vector ,colors ,index-vector) (type mat4 ,m))
-       (flet ((vertex (x y z u v color)
+       (#+ecl with-inline-functions #-ecl flet
+              ((vertex (x y z u v color)
                 (declare (type single-float x y z u v) (type color color))
                 (let ((at (* 5 ,at)))
                   (if ,transformed
@@ -127,10 +136,10 @@ count from the first vertex added here. BODY must add as many as it said."
                         (aref ,colors ,at) color)
                   (incf ,at)))
               (corner (i)
-                (declare (type (integer 0 #.(ash 1 40)) i))
-                (setf (aref ,index-vector ,end) (ldb (byte 32 0) (+ ,base i)))
+                (declare (type index i))
+                (setf (aref ,index-vector ,end) (+ ,base i))
                 (incf ,end)))
-         (declare (ignorable #'vertex #'corner) (inline corner))
+         #-ecl (declare (ignorable #'vertex #'corner) (inline corner))
          (macrolet ((corners (&rest indices)
                       `(progn ,@(loop for i in indices collect `(corner ,i)))))
            ,@body))
@@ -144,14 +153,16 @@ count from the first vertex added here. BODY must add as many as it said."
   (let* ((base (draw-list-vertex-count list)) (start (draw-list-index-count list))
          (nv (draw-list-vertex-count other)) (ni (draw-list-index-count other))
          (from (draw-list-indices other)))
+    (declare (type index base start nv ni) (type u32-vector from))
     (setf (draw-list-floats list) (grown (draw-list-floats list) (* 5 (+ base nv)))
           (draw-list-colors list) (grown (draw-list-colors list) (+ base nv))
           (draw-list-indices list) (grown (draw-list-indices list) (+ start ni)))
     (replace (draw-list-floats list) (draw-list-floats other) :start1 (* 5 base) :end2 (* 5 nv))
     (replace (draw-list-colors list) (draw-list-colors other) :start1 base :end2 nv)
     (let ((to (draw-list-indices list)))
+      (declare (type u32-vector to))
       (dotimes (i ni)
-        (setf (aref to (+ start i)) (ldb (byte 32 0) (+ base (aref from i))))))
+        (setf (aref to (+ start i)) (+ base (the index (aref from i))))))
     (loop for command across (draw-list-commands other)
           do (let ((copy (make-command (command-state command) (+ start (command-start command)))))
                (setf (command-count copy) (command-count command))
@@ -170,7 +181,8 @@ count from the first vertex added here. BODY must add as many as it said."
 (defun move-vertices (start dx dy)
   "Move everything drawn since the mark START by DX, DY."
   (let ((floats (draw-list-floats *draw-list*)) (dx (f32 dx)) (dy (f32 dy)))
-    (loop for i from (* 5 start) below (* 5 (vertex-count)) by 5
+    (declare (type f32-vector floats) (type single-float dx dy) (type index start))
+    (loop for i of-type fixnum from (* 5 start) below (* 5 (vertex-count)) by 5
           do (incf (aref floats i) dx)
              (incf (aref floats (1+ i)) dy))))
 

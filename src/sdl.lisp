@@ -76,6 +76,10 @@ WITH-IMAGE works without it."
 (defun find-sdl-function (name)
   (cffi:foreign-symbol-pointer name))
 
+(defun find-gl-function (name) (sdl-gl-get-proc-address name))
+
+(defvar *glsl-version* "#version 330 core" "How a shader for this OpenGL begins.")
+
 (defmacro define-sdl (&body functions)
   `(progn
      ,@(loop for (name foreign-name result . arguments) in functions
@@ -265,9 +269,9 @@ structures of SDL_events.h, which SDL promises not to move."
   (garbage (list nil))                  ; a box of textures whose images are gone
   (canvases '()))                       ; weak pointers to what was drawn on
 
-(defun open-sdl-window (title width height &key resizable vsync samples)
+(defun open-native-window (title width height &key resizable vsync samples)
   "Open a window with OpenGL 3.3 and a depth buffer, and return its desktop.
-The window is not seen until SHOW-SDL-WINDOW."
+The window is not seen until SHOW-NATIVE-WINDOW."
   (open-sdl)
   (sdl-check (sdl-init (logior +sdl-init-video+ +sdl-init-gamepad+)) "SDL did not start")
   (loop for (attribute value) on (list +sdl-gl-context-major-version+ 3 +sdl-gl-context-minor-version+ 3
@@ -296,11 +300,13 @@ The window is not seen until SHOW-SDL-WINDOW."
         (setf (desktop-event desktop) (cffi:foreign-alloc :uint8 :count 128))
         desktop))))
 
-(defun show-sdl-window (desktop)
+(defun show-native-window (desktop)
   (sdl-start-text-input (desktop-window desktop))
   (sdl-show-window (desktop-window desktop)))
 
-(defun close-sdl-window (desktop)
+(defun swap-native-window (desktop) (sdl-gl-swap-window (desktop-window desktop)))
+
+(defun close-native-window (desktop)
   (unless (member (desktop-sound desktop) '(nil :none))
     (sdl-destroy-audio-stream (desktop-sound desktop)))
   ;; The context takes its textures, buffers and programs with it.

@@ -19,6 +19,17 @@
   (:documentation "How many pairs of samples wait to be heard, or nil if there is no sound device."))
 (defgeneric backend-queue-sound (backend samples)
   (:documentation "Play SAMPLES after those that wait."))
+(defgeneric backend-rest (backend seconds)
+  (:documentation "Let SECONDS pass before the next frame. True, or nil if BACKEND cannot wait and
+has to be asked again later.")
+  (:method (backend seconds) (sleep seconds) t))
+(defgeneric backend-loop (backend step finish)
+  (:documentation "Call STEP, which draws a frame, again and again until it returns nil, and then
+FINISH. A backend that is itself called for each frame, as a web page is, keeps the two for later
+and returns at once.")
+  (:method (backend step finish)
+    (unwind-protect (loop while (funcall step))
+      (funcall finish))))
 (defgeneric backend-close (backend)
   (:documentation "Let go of everything the backend holds."))
 
@@ -250,23 +261,24 @@ RETRY-FRAME, SKIP-FRAME and CLOSE-WINDOW."
 (defun now ()
   (/ (float (get-internal-real-time) 1d0) internal-time-units-per-second))
 
-(defun run-frames (window function fps idle)
-  "Draw frames of WINDOW with FUNCTION until it closes. FPS and IDLE are as for RUN."
-  (loop with before = (now)
-        with settling = 3               ; frames drawn after something happened
-        until (win-closing window)
-        do (let* ((quiet (and idle (<= settling 0) (<= (win-wanted window) 0) (null *voices*) (null *jobs*)))
-                  (events (backend-events (win-backend window) (if quiet 0.1 0.0))))
-             (when events (setf settling 3))
-             (when (or (not quiet) events (plusp (win-wanted window)) *jobs*)
-               (let ((dt (- (now) before)))
-                 (when (and fps (< dt (/ 1d0 fps)))
-                   (sleep (- (/ 1d0 fps) dt)))
-                 (let ((time (now)))
-                   (step-window window function events (if quiet (/ 60d0) (- time before)))
-                   (setf before time)))
-               (decf settling)
-               (when (plusp (win-wanted window)) (decf (win-wanted window)))))))
+(defun frame-stepper (window function fps idle)
+  "A function that draws the next frame of WINDOW with FUNCTION, if it is time for one, and returns
+true until the window closes. FPS and IDLE are as for RUN."
+  (let ((before (now))
+        (settling 3))                   ; frames drawn after something happened
+    (lambda ()
+      (let ((missing (if fps (- (/ 1d0 fps) (- (now) before)) 0)))
+        (when (or (<= missing 0) (backend-rest (win-backend window) missing))
+          (let* ((quiet (and idle (<= settling 0) (<= (win-wanted window) 0) (null *voices*) (null *jobs*)))
+                 (events (backend-events (win-backend window) (if quiet 0.1 0.0))))
+            (when events (setf settling 3))
+            (when (or (not quiet) events (plusp (win-wanted window)) *jobs*)
+              (let ((time (now)))
+                (step-window window function events (if quiet (/ 60d0) (- time before)))
+                (setf before time))
+              (decf settling)
+              (when (plusp (win-wanted window)) (decf (win-wanted window)))))))
+      (not (win-closing window)))))
 
 (defun run (function &key (title "raclette") (width 800) (height 450) (resizable t) fps (vsync t) idle
                        (samples 4))
@@ -279,20 +291,21 @@ drawn a second; with VSYNC the screen does. IDLE, for tools more than for games,
 draws only when something happens or REQUEST-FRAME was called. SAMPLES smooths
 edges in space.
 
-RUN returns when the window closes. On macOS it must be called in the first
+RUN returns when the window closes; in a web page it returns at once, and the
+page draws the frames. On macOS it must be called in the first
 thread of the process; START calls it in a new one."
   (when *open* (error "A window is open already. Close it first, or redefine the function it calls."))
   (let* ((window (make-window :title title))
          (*window* window))
     (setf *open* window)
     (unwind-protect
-         (progn
-           (setf (win-backend window)
-                 (open-desktop title width height :resizable resizable :vsync vsync :samples samples))
-           (unwind-protect (run-frames window function fps idle)
-             (backend-close (win-backend window))
-             (setf *voices* '())))
-      (setf *open* nil)))
+         (setf (win-backend window)
+               (open-desktop title width height :resizable resizable :vsync vsync :samples samples))
+      (unless (win-backend window) (setf *open* nil)))
+    (backend-loop (win-backend window) (frame-stepper window function fps idle)
+                  (lambda ()
+                    (unwind-protect (backend-close (win-backend window))
+                      (setf *voices* '() *open* nil)))))
   nil)
 
 (defmacro with-window ((&rest options &key &allow-other-keys) &body body)

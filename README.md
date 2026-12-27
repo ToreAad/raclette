@@ -97,15 +97,16 @@ tool with a file and shortcuts, [sounds](examples/sounds.lisp), a piano,
 4. [Layout](docs/layout.md): boxes, and how they get their sizes.
 5. [Testing](docs/testing.md): click and type in a window that is not there.
 6. [Shipping](docs/shipping.md): one executable to give to others.
-7. [Coming from C](docs/coming-from-c.md): what you know from raylib, Dear ImGui and Clay, by its name here.
-8. [Reference](docs/reference.md): everything exported, from the docstrings.
+7. [In a web page](docs/web.md): the same program, compiled to WebAssembly.
+8. [Coming from C](docs/coming-from-c.md): what you know from raylib, Dear ImGui and Clay, by its name here.
+9. [Reference](docs/reference.md): everything exported, from the docstrings.
 
 [design.md](design.md) says how it works inside and why.
 
 ## State
 
-raclette runs on SBCL. It is developed on Linux; the code for macOS and Windows is
-there but has not been tried. What is left to do is in [backlog](backlog/README.org).
+raclette runs on SBCL, and in a web page on ECL. It is developed on Linux; the code for macOS and
+Windows is there but has not been tried. What is left to do is in [backlog](backlog/README.org).
 
 raclette is under the [MIT license](LICENSE). The two fonts in `assets/` are under the SIL Open
 Font License. [NOTICE.md](NOTICE.md) has the notices of the libraries it is ported from.

@@ -49,7 +49,7 @@
 (asdf:defsystem "raclette/examples"
   :description "Programs to learn raclette from; each is one file"
   :license "MIT"
-  :depends-on ("raclette" "sb-introspect")
+  :depends-on ("raclette" (:feature :sbcl "sb-introspect"))
   :pathname "examples/"
   :components ((:file "hello") (:file "shapes") (:file "bricks") (:file "paint") (:file "space") (:file "shader")
-               (:file "widgets") (:file "tasks") (:file "page") (:file "sounds") (:file "signals") (:file "workbench")))
+               (:file "widgets") (:file "tasks") (:file "page") (:file "sounds") (:file "signals") (:file "workbench" :if-feature :sbcl)))

@@ -1,0 +1,64 @@
+;;;; Compile raclette, and programs that use it, to WebAssembly with the ECL of
+;;;; this machine, for nix/web.nix to link into a page.
+;;;;
+;;;;   ecl --norc --load web/compile.lisp -- TARGET-INFO OUT-DIRECTORY ASD SYSTEM [ASD SYSTEM]...
+;;;;
+;;;; TARGET-INFO is target-info.lsp of ECL for the web (nix/ecl-wasm.nix). The
+;;;; files of each SYSTEM are found in its ASD file, compiled to objects, and
+;;;; loaded here as well, so that later files see their macros. The result is
+;;;; OUT-DIRECTORY/libraclette-web.a, with the function init_raclette_web.
+
+(require :cmp)
+
+(ext:package-lock "FFI" nil)
+(defun load-here (source)
+  "Load SOURCE into this ECL, which wants its macros and structures but cannot run its C."
+  (let ((names '(ffi:clines ffi:c-inline)))
+    (let ((before (mapcar #'macro-function names)))
+      (dolist (name names)
+        (setf (macro-function name) (lambda (form environment) (declare (ignore form environment)) nil)))
+      (unwind-protect (load source)
+        (loop for name in names for function in before
+              do (if function (setf (macro-function name) function) (fmakunbound name)))))))
+
+(defun files (component directory)
+  "The source files of COMPONENT, a component of a system, with web/window.lisp in the place of sdl.lisp."
+  (destructuring-bind (kind name &key pathname components ((:if-feature feature) nil conditional) &allow-other-keys)
+      component
+    (cond ((and conditional (not (member feature *features*))) '())
+          ((eq kind :file)
+           (list (if (equal name "sdl") "web/window" (concatenate 'string directory name))))
+          (t (let ((directory (concatenate 'string directory (or pathname (format nil "~A/" name)))))
+               (loop for component in components append (files component directory)))))))
+
+(defun system-files (asd system)
+  (with-open-file (in asd)
+    (let ((*package* (find-package "ASDF")))
+      (loop for form = (or (read in nil) (error "There is no system ~A in ~A." system asd))
+            when (and (string= (first form) "DEFSYSTEM") (equal (second form) system))
+              return (files (list* :module system :pathname (getf (cddr form) :pathname "") (cddr form))
+                            (namestring (make-pathname :name nil :type nil :defaults asd)))))))
+
+(destructuring-bind (target-info out &rest systems) (rest (member "--" ext:*command-args* :test #'string=))
+  (let ((target (c:read-target-info target-info)) (objects '()))
+    (flet ((build (file safety)
+             (proclaim `(optimize (speed 2) (debug 0) (safety ,safety)))
+             (let ((source (concatenate 'string file ".lisp"))
+                   (object (format nil "~A/~A.o" out (substitute #\- #\/ (string-left-trim "./" file)))))
+               (unless (compile-file source :target target :system-p t :output-file object
+                                     :c-file (and (ext:getenv "RACLETTE_KEEP_C") t))
+                 (error "~A could not be compiled." source))
+               (push object objects)
+               (load-here source))))
+      (build "web/shims" 1)
+      (loop for (asd system) on systems by #'cddr
+            ;; ECL believes a declaration only without safety: else it asks of each
+            ;; vector it is given whether it has the type declared, and that is most
+            ;; of a frame. What raclette declares has been tried in SBCL, which
+            ;; checks it all. The programs that use raclette are compiled with checks.
+            do (dolist (file (system-files asd system))
+                 (build file (if (equal system "raclette") 0 1)))))
+    (with-compilation-unit (:target target)
+      (c:build-static-library (format nil "~A/raclette-web" out)
+                              :lisp-files (reverse objects) :init-name "init_raclette_web"))))
+(ext:quit 0)

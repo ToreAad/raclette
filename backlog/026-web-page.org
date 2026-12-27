@@ -1,0 +1,51 @@
+#+TITLE: 026 In a web page
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Platforms and shipping
+:DEPENDS: 004 011
+:CREATED: 2026-12-27
+:END:
+
+* Goal
+A program that uses raclette runs in a browser, from the same source, so that clonsol could draw with raclette
+and still export its games to web pages.
+
+* Scope
+- ECL compiled to WebAssembly with Emscripten, under Nix, as clonsol has it
+- The window, input, the clipboard, sound and files of a page, and WebGL 2
+- A function in the flake that makes a page of any program
+
+* Acceptance criteria
+- Every example but the workbench, which is a debugger for SBCL, runs in Chromium at 60 frames a second on a desktop computer
+- =nix flake check= opens them in a browser and uses them
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- docs/web.md; design.md, "In a web page"
+- clonsol: =nix/ecl-wasm.nix=, =web/=, and its backlog items 096, 103, 152 and 167
+
+* Results
+- =web/=: =window.lisp= in the place of =sdl.lisp=, =shims.lisp= for the libraries, =compile.lisp=, =raclette.c=,
+  =raclette.js=, =index.html= with the examples, =check.mjs=. =nix/web.nix=, =nix/ecl-wasm.nix=,
+  =lib.webPage= and =packages.web= in the flake, =just web= and =just test-web=
+- =gl.lisp= draws there as on the desktop. Only the first lines of the shaders differ, and pixels are turned round in C
+- =run= no longer loops itself: =frame-stepper= makes the function that draws a frame, and =backend-loop= calls it or
+  leaves it to the page. With =:fps=, events are now read after the wait instead of before it
+- Milliseconds a frame in Chromium with a graphics card, over three seconds: hello 0.8, shapes 7.4, bricks 2.8,
+  paint 1.3, space 11.7, shader 0.6, widgets 6.9, sounds 2.4, signals 7.0. Tasks and page draw only when something
+  happens. A picture of 128 by 128 points made anew each frame, with a small window beside it, 3.6
+- It began at 40 to 45 ms for widgets, space and shapes. Integers over 30 bits, floats made as objects, and
+  =typep= for each vector were most of it: see design.md
+- The page is 10.3 MB, 3.5 MB compressed, and is ready after 1.1 s
+- The software renderer takes 50 to 1500 ms a frame in ECL on the desktop, so it was not an option
+- Not tried: other browsers than Chromium, a telephone, a gamepad, fullscreen, a captured mouse, copying to the clipboard
+- Not there: a keyboard on the screen for a telephone, input methods (017), files dropped on the page
+
+* For clonsol
+- It makes its own samples, a block at a time. raclette plays only sounds that are finished, so it needs a
+  way to stream them. =backend-queue-sound= does it inside, for the desktop and the page
+- It exports a game as one HTML file. =nix/web.nix= makes a directory; Emscripten's =SINGLE_FILE= would put the
+  WebAssembly in the JavaScript, as clonsol does today
+- Its carts are read when the page starts and run as bytecode. That works as it does now, since ECL is all there

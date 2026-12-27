@@ -1,0 +1,255 @@
+// raclette.js: the page's side of raclette. It gives Lisp a canvas, events,
+// the clipboard and sound, and calls it once for each frame of the screen.
+//
+//   import create from "./examples.js";       // what Emscripten made
+//   import { open } from "./raclette.js";
+//   await open(create, canvas, "MY-APP:MAIN", { onerror: (text) => ... });
+//
+// The canvas must have the id "raclette". It takes the size of the element it
+// is in, or if the window is not resizable, the size the program asks for.
+
+const signs = {
+  "-": "minus", "=": "equals", "[": "left-bracket", "]": "right-bracket", "\\": "backslash", ";": "semicolon",
+  "'": "apostrophe", "`": "grave", ",": "comma", ".": "period", "/": "slash", " ": "space",
+};
+
+const places = {
+  Enter: "return", Escape: "escape", Backspace: "backspace", Tab: "tab", Space: "space", Minus: "minus",
+  Equal: "equals", BracketLeft: "left-bracket", BracketRight: "right-bracket", Backslash: "backslash",
+  Semicolon: "semicolon", Quote: "apostrophe", Backquote: "grave", Comma: "comma", Period: "period", Slash: "slash",
+  CapsLock: "caps-lock", PrintScreen: "print-screen", ScrollLock: "scroll-lock", Pause: "pause", Insert: "insert",
+  Home: "home", PageUp: "page-up", Delete: "delete", End: "end", PageDown: "page-down", ArrowRight: "right",
+  ArrowLeft: "left", ArrowDown: "down", ArrowUp: "up", NumLock: "num-lock", NumpadDivide: "keypad-divide",
+  NumpadMultiply: "keypad-multiply", NumpadSubtract: "keypad-minus", NumpadAdd: "keypad-plus",
+  NumpadEnter: "keypad-enter", NumpadDecimal: "keypad-period", IntlBackslash: "less", ContextMenu: "menu",
+  ControlLeft: "left-ctrl", ShiftLeft: "left-shift", AltLeft: "left-alt", MetaLeft: "left-super",
+  ControlRight: "right-ctrl", ShiftRight: "right-shift", AltRight: "right-alt", MetaRight: "right-super",
+};
+
+const cursors = {
+  default: "default", text: "text", wait: "wait", crosshair: "crosshair", pointer: "pointer", move: "move",
+  "not-allowed": "not-allowed", "resize-x": "ew-resize", "resize-y": "ns-resize", "resize-nwse": "nwse-resize",
+  "resize-nesw": "nesw-resize", none: "none",
+};
+
+const buttons = ["left", "middle", "right", "back", "forward"];
+const padButtons = ["south", "east", "west", "north", "left-shoulder", "right-shoulder", null, null, "back", "start",
+  "left-stick", "right-stick", "up", "down", "left", "right", "guide"];
+const padAxes = ["left-x", "left-y", "right-x", "right-y"];
+
+// As KEY-NAME in sdl.lisp: letters, digits and signs by what is printed on the key, others by where they are.
+function keyName(event) {
+  const key = event.key;
+  if (!event.code.startsWith("Numpad")) {
+    if (/^[a-z0-9]$/i.test(key)) return key.toLowerCase();
+    if (signs[key]) return signs[key];
+  }
+  const code = event.code;
+  if (/^(Key.|Digit.)$/.test(code)) return code.slice(-1).toLowerCase();
+  if (/^Numpad\d$/.test(code)) return "keypad-" + code.slice(-1);
+  if (/^F\d+$/.test(code)) return code.toLowerCase();
+  return places[code];
+}
+
+const lispString = (text) => '"' + text.replace(/["\\]/g, "\\$&") + '"';
+const number = (x) => (Number.isInteger(x) ? String(x) : x.toFixed(4)); // never 1e-7, which is read otherwise
+
+export async function open(create, canvas, main, { onerror = console.error, onclose = () => {}, options = {} } = {}) {
+  let events = [], running = false, size = null, density = 0, result = null, resizable = true;
+  let audio = null, playedTo = 0;
+  const pads = new Map();
+  const abort = new AbortController();
+  const tell = (...event) => events.push("(" + event.join(" ") + ")");
+  const listen = (target, name, handler, more = {}) =>
+    target.addEventListener(name, handler, { signal: abort.signal, ...more });
+
+  const page = {
+    open(title, width, height, stretch) {
+      document.title = title;
+      resizable = stretch;
+      size = { width, height };
+      running = true;
+      measure(true);
+    },
+    close() { running = false; abort.abort(); audio?.close(); onclose(); },
+    set(what, value) {
+      switch (what) {
+        case "title": document.title = value; break;
+        case "cursor": canvas.style.cursor = cursors[value] ?? "default"; break;
+        case "clipboard": navigator.clipboard?.writeText(value).catch(() => {}); break;
+        case "fullscreen":
+          if (value) canvas.requestFullscreen?.().catch(() => {}); else document.exitFullscreen?.().catch(() => {});
+          break;
+        case "mouse-captured": if (value) canvas.requestPointerLock?.(); else document.exitPointerLock?.(); break;
+        case "error": running = false; onerror(value); break;
+        case "result": result = value; break;
+      }
+    },
+    // A browser gives no sound before the first click or key. Until then there is
+    // no device, as far as Lisp can tell, and sounds end unheard.
+    soundQueued() {
+      if (!audio || audio.state !== "running") return -1;
+      return Math.max(0, Math.round((playedTo - audio.currentTime) * 48000));
+    },
+    queueSound(samples) {
+      const count = samples.length / 2, buffer = audio.createBuffer(2, count, 48000);
+      for (let side = 0; side < 2; side++) {
+        const to = buffer.getChannelData(side);
+        for (let i = 0; i < count; i++) to[i] = samples[2 * i + side];
+      }
+      const source = audio.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audio.destination);
+      playedTo = Math.max(playedTo, audio.currentTime);
+      source.start(playedTo);
+      playedTo += count / 48000;
+    },
+  };
+
+  function measure(always) {
+    const now = window.devicePixelRatio || 1;
+    const box = resizable || document.fullscreenElement === canvas ? canvas.parentElement.getBoundingClientRect() : size;
+    const width = Math.max(1, Math.floor(box.width)), height = Math.max(1, Math.floor(box.height));
+    if (!always && width === size.width && height === size.height && now === density) return;
+    size = resizable ? { width, height } : size;
+    density = now;
+    canvas.style.width = width + "px";
+    canvas.style.height = height + "px";
+    canvas.width = Math.round(width * density);
+    canvas.height = Math.round(height * density);
+    tell(":canvas", canvas.width, canvas.height);
+    tell(":resize", width, height, number(density));
+  }
+
+  function wakeSound() {
+    audio ??= new AudioContext({ sampleRate: 48000 });
+    if (audio.state === "suspended") audio.resume();
+  }
+
+  const at = (event) => {
+    const box = canvas.getBoundingClientRect();
+    return [event.clientX - box.left, event.clientY - box.top];
+  };
+  const moved = (event) => tell(":mouse-move", ...[...at(event), event.movementX || 0, event.movementY || 0].map(number));
+
+  listen(canvas, "pointermove", moved);
+  listen(canvas, "pointerdown", (event) => {
+    canvas.focus();
+    canvas.setPointerCapture(event.pointerId);
+    wakeSound();
+    moved(event);
+    if (buttons[event.button]) tell(":mouse-down", ":" + buttons[event.button], Math.max(1, clicks(event)));
+    event.preventDefault();
+  });
+  for (const name of ["pointerup", "pointercancel"])
+    listen(canvas, name, (event) => {
+      moved(event);
+      tell(":mouse-up", ":" + (buttons[event.button] ?? "left"));
+    });
+  listen(canvas, "contextmenu", (event) => event.preventDefault());
+  listen(canvas, "wheel", (event) => {
+    const step = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 100 : 3;
+    tell(":wheel", number(event.deltaX / step), number(-event.deltaY / step));
+    event.preventDefault();
+  }, { passive: false });
+
+  // A pointerdown does not say whether it is the second click of two.
+  let lastClick = { time: -1000, x: 0, y: 0, button: -1, count: 0 };
+  function clicks(event) {
+    const near = Math.hypot(event.clientX - lastClick.x, event.clientY - lastClick.y) < 5;
+    const again = near && event.button === lastClick.button && event.timeStamp - lastClick.time < 500;
+    lastClick = { time: event.timeStamp, x: event.clientX, y: event.clientY, button: event.button,
+                  count: again ? lastClick.count + 1 : 1 };
+    return lastClick.count;
+  }
+
+  listen(canvas, "keydown", (event) => {
+    wakeSound();
+    const command = event.ctrlKey || event.metaKey, key = keyName(event);
+    if (event.isComposing) return;
+    // The paste event has the text; the key follows it there.
+    if (command && key === "v") return;
+    if (key) tell(":key-down", ":" + key, ...(event.repeat ? ["t"] : []));
+    const typed = [...event.key].length === 1 && (!command || event.getModifierState("AltGraph"));
+    if (typed) tell(":text", lispString(event.key));
+    // What belongs to the browser: reload, close, new tab, its tools.
+    if (!(/^f\d+$/.test(key) || (command && ["r", "t", "w", "n", "l"].includes(key)) || (command && event.shiftKey)))
+      event.preventDefault();
+  });
+  listen(canvas, "keyup", (event) => { const key = keyName(event); if (key) tell(":key-up", ":" + key); });
+  listen(document, "paste", (event) => {
+    if (document.activeElement !== canvas) return;
+    tell(":clipboard", lispString(event.clipboardData.getData("text/plain")));
+    tell(":key-down", ":v");
+    tell(":key-up", ":v");
+    event.preventDefault();
+  });
+  listen(canvas, "focus", () => tell(":focus"));
+  listen(canvas, "blur", () => tell(":focus-lost"));
+
+  function readPads() {
+    for (const pad of navigator.getGamepads?.() ?? []) {
+      if (!pad || pad.mapping !== "standard") continue;
+      let before = pads.get(pad.index);
+      if (!before) {
+        pads.set(pad.index, (before = { buttons: [], axes: [] }));
+        tell(":gamepad-added", pad.index);
+      }
+      pad.buttons.forEach(({ pressed }, i) => {
+        if (padButtons[i] && !!before.buttons[i] !== pressed)
+          tell(pressed ? ":gamepad-down" : ":gamepad-up", pad.index, ":" + padButtons[i]);
+        before.buttons[i] = pressed;
+      });
+      const axes = [...pad.axes.slice(0, 4), pad.buttons[6]?.value ?? 0, pad.buttons[7]?.value ?? 0];
+      axes.forEach((value, i) => {
+        if (before.axes[i] !== value && (before.axes[i] !== undefined || value !== 0))
+          tell(":gamepad-axis", pad.index, ":" + [...padAxes, "left-trigger", "right-trigger"][i], number(value));
+        before.axes[i] = value;
+      });
+    }
+  }
+  listen(window, "gamepaddisconnected", ({ gamepad }) => {
+    if (pads.delete(gamepad.index)) tell(":gamepad-removed", gamepad.index);
+  });
+
+  const module = await create({ page, ...options });
+  // What a program writes in /data, the browser keeps until the next time.
+  module.FS.mkdir("/data");
+  module.FS.mount(module.IDBFS, { autoPersist: true }, "/data");
+  await new Promise((done) => module.FS.syncfs(true, (error) => { if (error) console.warn(error); done(); }));
+
+  function send(call, text) {
+    const codes = Uint32Array.from(text, (char) => char.codePointAt(0));
+    const place = module._malloc(4 * codes.length + 4);
+    module.HEAPU32.set(codes, place >> 2);
+    try { return call(place, codes.length); } finally { module._free(place); }
+  }
+
+  const times = { frames: 0, total: 0, worst: 0 };
+  function frame() {
+    if (!running) return;
+    measure(false);
+    readPads();
+    const before = performance.now();
+    try {
+      send(module._raclette_step, events.splice(0).join(""));
+    } catch (error) {                   // not a Lisp error: those come to page.set
+      running = false;
+      onerror(String(error));
+    }
+    const took = performance.now() - before;
+    times.frames++; times.total += took; times.worst = Math.max(times.worst, took);
+    requestAnimationFrame(frame);
+  }
+
+  canvas.tabIndex = 0;
+  canvas.style.touchAction = "none";
+  canvas.style.outline = "none";
+  send(module._raclette_start, main);
+  if (running) { canvas.focus(); requestAnimationFrame(frame); }
+
+  return {
+    module, times,
+    evaluate(text) { send(module._raclette_evaluate, text); return result; },
+  };
+}
