@@ -107,6 +107,20 @@ which later is SBCL's again."
         (setf *failed* t)))))
 (check-stopping)
 
+#-win32
+(defun check-stopping-while-waiting ()
+  "A program that waits long for events hears of it soon, whichever thread gets the signal."
+  (let ((window (rl:open-window :width 200 :height 100 :vsync nil)) (start (get-internal-real-time)))
+    (sb-thread:make-thread (lambda () (sleep 0.3) (sb-unix:unix-kill (sb-unix:unix-getpid) sb-unix:sigterm)))
+    (flet ((seconds () (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+      (loop until (or (find :close (rl:window-events window 10) :key #'first) (> (seconds) 10)))
+      (unless (< (seconds) 2)
+        (format t "A waiting program was not told to stop.~%")
+        (setf *failed* t)))
+    (rl:close-window window)))
+#-win32
+(check-stopping-while-waiting)
+
 ;; What moves with the clock may differ more; a shader is not drawn in software.
 (check '#:hello 0.01)
 (check '#:shapes 0.06)

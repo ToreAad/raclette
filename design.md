@@ -82,9 +82,10 @@ the two meet, in `open-desktop`. A shader, as programs see it, is a structure wi
 - SDL is opened by name when the first window is, and never while loading or compiling.
 - Each function is looked up by name at its first call. The addresses are forgotten when the
   window closes, and before an executable is saved.
-- While a window is open SDL, and not SBCL, handles SIGTERM, and makes a wish to close the window of it. SBCL
+- While a window is open, SIGTERM only leaves a note, and the window reads it as a wish to close. SBCL
   would leave whatever is running at once, SDL in the middle of something too, and closing the window could then
-  wait for ever.
+  wait for ever. SDL is not left to handle the signal either: its handler lets other signals in on top, and SBCL
+  gives up at such a mixture. So that the note is seen in time, a wait for events is made of quarters of a second.
 - No function takes or returns a structure, and none calls back into Lisp. Events are read
   from memory at offsets SDL promises to keep.
 - OpenGL functions come from `SDL_GL_GetProcAddress`, so no OpenGL library is named.

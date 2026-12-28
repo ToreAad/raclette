@@ -30,3 +30,6 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
   drawn large in runs. 300 pictures of random shapes, text and images are the same, pixel by pixel
 - clonsol's new sprite editor went from 23 to 11 ms at 1920 by 1080, partly by asking for text of whole sizes
 - A program that never ends its frame is not stopped by SIGTERM while its window is open; SIGKILL stops it
+- Later: with SDL's handler SBCL died once in five when the signal came from a child, as in the test, since the signal of
+  the child's end came on top of it. Now SBCL keeps the signal and only notes it, and a program that waits for events hears
+  of it within a quarter of a second

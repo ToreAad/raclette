@@ -263,9 +263,18 @@ structures of SDL_events.h, which SDL promises not to move."
 
 ;;; When the system asks the program to stop, with SIGTERM, SBCL leaves
 ;;; whatever is running, there and then. That may be SDL in the middle of
-;;; something, and closing the window would then wait for it for ever. SDL
-;;; makes a request to close the window of it instead, but only where nobody
-;;; else handles the signal; so while a window is open, SBCL does not.
+;;; something, and closing the window would then wait for it for ever. So
+;;; while a window is open the signal only leaves a note, which the window
+;;; reads with its events as a request to close. SDL would do as much if nobody
+;;; had the signal, but with the other signals let through meanwhile, and SBCL
+;;; gives up when one of its own comes on top: that of a child that ended, say.
+
+(defvar *told-to-stop* nil "True from when the system asks the program to stop until a window hears of it.")
+
+#+(and sbcl unix)
+(defun note-stop (signal information context)
+  (declare (ignore signal information context))
+  (setf *told-to-stop* t))
 
 (defun quit-sdl ()
   (sdl-quit)
@@ -281,7 +290,8 @@ structures of SDL_events.h, which SDL promises not to move."
   ;; afterwards that it did, when it is too late to save anything.
   #+android (progn (sdl-set-hint "SDL_ANDROID_BLOCK_ON_PAUSE" "0")
                    (sdl-set-hint "SDL_ANDROID_TRAP_BACK_BUTTON" "1"))
-  #+(and sbcl unix) (sb-sys:enable-interrupt sb-unix:sigterm :default)
+  (setf *told-to-stop* nil)
+  #+(and sbcl unix) (sb-sys:enable-interrupt sb-unix:sigterm #'note-stop)
   (unless (truep (sdl-init (logior +sdl-init-video+ +sdl-init-gamepad+)))
     (let ((reason (sdl-get-error)))
       ;; Otherwise it keeps what it has read of the environment, and would fail again.
@@ -463,6 +473,15 @@ screen corrects a word with many backspaces and new letters at once, and a finge
     (setf (desktop-ground desktop) 0)
     (call-next-method)))
 
+(defun wait-for-event (event seconds)
+  "Wait for up to SECONDS until SDL has something, which is then in EVENT, or the program is told to stop.
+True if SDL had something."
+  ;; In pieces: the signal may come to another thread, or while SDL sleeps and does not listen.
+  (loop with end = (+ (now) seconds)
+        for left = (- end (now))
+        thereis (truep (sdl-wait-event-timeout event (max 0 (round (* 1000 (min left 0.25))))))
+        until (or *told-to-stop* (<= left 0.25))))
+
 (defmethod backend-events ((desktop desktop) seconds)
   (with-foreign-floats ()
     (let ((event (desktop-event desktop)) (events '()) (resized (zerop (desktop-pixel-width desktop))))
@@ -473,9 +492,10 @@ screen corrects a word with many backspaces and new letters at once, and a finge
                                                     :height (* scale (desktop-screen-height desktop)))))
                  (cond ((eq (first read) :resized) (setf resized t))
                        (read (push read events))))))
-        (when (and (plusp seconds) (truep (sdl-wait-event-timeout event (round (* 1000 seconds)))))
+        (when (and (plusp seconds) (wait-for-event event seconds))
           (take))
-        (loop while (truep (sdl-poll-event event)) do (take)))
+        (loop while (truep (sdl-poll-event event)) do (take))
+        (when (shiftf *told-to-stop* nil) (push '(:close) events)))
       (when resized
         (push (list* :resize (multiple-value-list (window-metrics desktop))) events))
       ;; The size first, since the frame is laid out by it.
