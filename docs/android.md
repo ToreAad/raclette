@@ -27,7 +27,7 @@ you do not say; `just android sbcl` and `just android-install sbcl` take the oth
 | Threads, and `compile` | threads, but what is evaluated there is interpreted | both, as on the desktop |
 
 The examples keep up with the screen with both. Take SBCL if your program computes much, needs libraries, or uses what
-only SBCL has; take ECL if it should be small. Neither has been on a real telephone yet.
+only SBCL has; take ECL if it should be small. Both work on a real telephone, a Sony Xperia 5.
 
 ## An app of your own
 

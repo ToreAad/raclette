@@ -29,7 +29,8 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 - =nix build .#android= makes an APK of 18 MB, 9 for each kind of processor
 - Tried in the emulator, with Android 16: every example; scrolling, tapping, holding, pinching, chords; Gboard with its corrections;
   back, turning, the background, and being opened again. From 1 to 6 ms a frame on a laptop
-- The code for arm64 ran there too, but translated. *It has not been on a real telephone*, nor on an Android older than 16
+- The code for arm64 ran there too, but translated. Later the examples were
+  used on a real telephone, a Sony Xperia 5, and worked well
 - What was drawn on a canvas is lost if Android empties the graphics card, which was only imitated
 - It is not in =nix flake check=: it needs Google's license and gigabytes of tools
 - Widgets now ask for fingers too on the desktop and in a page: a pane scrolls, and a long press is the right button

@@ -30,7 +30,8 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
   collections meanwhile; faults, endless recursion, errors in threads, functions compiled anew while it ran
 - For ARM, without a telephone: the library and the core of the APK under =qemu-aarch64=, with the C library of Android 7. Nine
   examples drawn in memory are the same as on the desktop to the last pixel, while three threads made garbage and it was
-  collected 562 times. *There was no Java, touch or OpenGL in that, and it has not been on a real telephone*
+  collected 562 times. There was no Java, touch or OpenGL in that; later the
+  examples were used on a real telephone, a Sony Xperia 5, and worked well
 - The emulator can also translate ARM. There the gallery opened, but the collector failed: the translator does the
   instruction =CASALB= wrong, which a program of ten lines shows, and more
 - Two mistakes in SBCL 2.6.9, which =image.lisp= goes around, and which its authors could be told of:
