@@ -1,6 +1,6 @@
 #+TITLE: 035 What a review found: the window's loop, input and sound
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DONE
 :EPIC: Foundation
 :DEPENDS: 005 024 028
 :CREATED: 2026-12-28
@@ -61,3 +61,29 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 * References
 - [[file:../design.md][design.md]], "The window's loop" and "What a window keeps"
 - [[file:../src/window.lisp][src/window.lisp]], [[file:../src/input.lisp][src/input.lisp]], [[file:../src/sound.lisp][src/sound.lisp]], [[file:../src/own-loop.lisp][src/own-loop.lisp]]
+
+* Results
+Done on 2026-12-29. Eleven new tests, 23 checks; each fails with the code as it was.
+
+- *Jobs.* The work of =call-in-window= is done at the beginning of a frame, inside its restarts, a piece at a time, so a
+  mistake in one loses none of the rest. =forget-open-window= empties the list when the window closes. In a window from
+  =open-window= the work is done in =window-events=, as since 033, and without restarts: that loop is the program's
+- *Screenshots.* One that cannot be written has the restart =continue=, and the others are still written
+- *=request-frame=* from a thread that has no window asks the window on the desktop
+- *The clock.* =step-window= is told how much later it is apart from how long the frame is. After a wait under =:idle= the
+  frame is a sixtieth of a second and =elapsed-time= has gone on by the wait
+- *=fps=* divides the frames that have left a time by the sum of the times, so it is right from the first frame
+- *After the debugger.* =retry-frame= and =skip-frame= set the time of the last frame to now. This was decided: the next
+  frame is not told of the time spent putting the error right
+- *Flings.* A fling goes as far as its speed takes it while it slows down, =speed * (1 - exp(-3 dt)) / 3=, so the whole
+  way is the same whatever the frames are. At 60 frames a second that is 2.5 % shorter than before
+- *A voice that waits* does not keep an =:idle= window drawing
+- *=frames-until=* gives the frames inside an atlas of their own, and puts back the cursor, the place for text,
+  =expect-back=, =keep-picture= and the screenshots that the frame around asked for
+- *Voices* are kept by window, so a window in memory mixes its own, to nobody, and =play-sound= and =stop-sound= in a
+  test do not reach the open window. =design.md= says so
+- *=post-event=* and the window's taking of the events hold the lock of the jobs
+- *Fingers.* A finger is unknown only at -1, -1, where a lifted one is put, so one left of the window or above it moves
+
+=docs/drawing.md:318=, "no other thread to be careful with", is about the function of a stream, which is called in the
+thread of the window, and is true.

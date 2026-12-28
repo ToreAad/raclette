@@ -41,8 +41,7 @@ closed, (:resize width height density), (:focus), (:exposed), when it should be 
     (follow-finger (win-input window) (f32 dt))
     (setf (win-dt window) (f32 dt))
     (incf (win-time window) dt)
-    (when (eq window *open*) (call-with-drawing #'do-jobs window))
-    (pump-sound window)
+    (call-with-drawing (lambda () (when (eq window *open*) (do-jobs)) (pump-sound window)) window)
     events))
 
 (defmacro with-drawing ((window) &body body)

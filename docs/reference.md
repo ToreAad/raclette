@@ -60,8 +60,9 @@ Close the window after this frame; or at once, if it is from OPEN-WINDOW.
 ```
 
 ```text
-Have FUNCTION called in the thread of the window on the desktop, between two
-frames. Use it from a REPL to change what the frames also change.
+Have FUNCTION called in the thread of the window on the desktop, at the beginning
+of its next frame. Use it from a REPL to change what the frames also change. An error
+in FUNCTION can be put right as one in a frame can.
 ```
 
 ```lisp
@@ -69,7 +70,8 @@ frames. Use it from a REPL to change what the frames also change.
 ```
 
 ```text
-Draw COUNT more frames though nothing happens: for a window run with :IDLE.
+Draw COUNT more frames though nothing happens: for a window run with :IDLE. Another thread,
+which has something new to show, asks the window on the desktop.
 ```
 
 ```lisp

@@ -112,7 +112,7 @@ You can always look at the flowers, or change them, from the REPL:
 ```
 
 A single `setf` is fine from another thread. For more than that,
-`call-in-window` has a function called between two frames.
+`call-in-window` has a function called at the beginning of the next frame.
 
 ## Widgets
 

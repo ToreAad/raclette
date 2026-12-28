@@ -90,8 +90,8 @@ MODIFIERS a list of those of :SHIFT :CTRL :ALT :SUPER :ALTGR that are held; the 
        (pushnew a (input-keys-released input)))
       (:text (setf (input-text input) (concatenate 'string (input-text input) a)))
       (:mouse-move
-       ;; The first position is not a movement, nor is that of a finger that comes down in another place.
-       (let ((known (>= (input-mouse-x input) 0)))
+       ;; The first position is not a movement, nor that of a finger that comes down elsewhere: one that was lifted is at -1, -1.
+       (let ((known (not (and (= -1.0 (input-mouse-x input)) (= -1.0 (input-mouse-y input))))))
          (unless (and (eq e :touch) (not known))
            (incf (input-mouse-dx input) (f32 (or c (if known (- a (input-mouse-x input)) 0))))
            (incf (input-mouse-dy input) (f32 (or d (if known (- b (input-mouse-y input)) 0))))))
@@ -152,9 +152,11 @@ MODIFIERS a list of those of :SHIFT :CTRL :ALT :SUPER :ALTGR that are held; the 
                    (input-speed-y input) (lerp (input-speed-y input) (/ (input-mouse-dy input) dt) 0.35))))
           (t
            (setf (input-dragging input) nil)
-           (let ((slower (exp (* -3.0 dt))) (speed (max (abs (input-speed-x input)) (abs (input-speed-y input)))))
+           ;; How far it gets while it slows down, so that a long frame takes it no farther than many short ones.
+           (let* ((slower (exp (* -3.0 dt))) (far (/ (- 1.0 slower) 3.0))
+                  (speed (max (abs (input-speed-x input)) (abs (input-speed-y input)))))
              (cond ((< speed 25.0) (setf (input-speed-x input) 0.0 (input-speed-y input) 0.0))
-                   (t (setf (input-pan-x input) (* dt (input-speed-x input)) (input-pan-y input) (* dt (input-speed-y input))
+                   (t (setf (input-pan-x input) (* far (input-speed-x input)) (input-pan-y input) (* far (input-speed-y input))
                             (input-speed-x input) (* slower (input-speed-x input))
                             (input-speed-y input) (* slower (input-speed-y input))))))))))
 

@@ -1409,6 +1409,132 @@ layout remember belongs to the window, so that is where to ask for it."
         (rl:window-events window))
       (is (eql 40 done)))))
 
+(defun blank () (rl:clear rl:+black+))
+
+(test work-for-the-window-is-done-in-a-frame
+  (let ((window (rl:make-offscreen-window 20 20)) (done '()))
+    (let ((rl::*open* window) (rl::*jobs* '()))
+      (rl:call-in-window (lambda () (error "A mistake in the work.")))
+      (rl:call-in-window (lambda () (push :second done)))
+      ;; A mistake in it can be put right as one in a frame can, and the work after it is not lost.
+      (handler-bind ((error (lambda (condition)
+                              (declare (ignore condition))
+                              (push (and (find-restart 'rl:retry-frame) (find-restart 'rl:close-window) :restarts) done)
+                              (invoke-restart 'rl:skip-frame))))
+        (rl:frame window 'blank))
+      (rl:frame window 'blank)
+      (is (equal '(:second :restarts) done))
+      ;; What comes too late for a window is not left for the next one.
+      (rl:call-in-window #'rl:close-window)
+      (rl::forget-open-window)
+      (is (null rl::*jobs*)))))
+
+(test another-thread-asks-for-a-frame
+  (let ((window (rl:make-offscreen-window 20 20)) (before rl::*open*))
+    (unwind-protect
+         (progn (setf rl::*open* window)
+                (bt:join-thread (bt:make-thread (lambda () (rl:request-frame 2))))
+                (is (= 2 (rl::win-wanted window))))
+      (setf rl::*open* before))))
+
+(test a-picture-that-cannot-be-saved-loses-no-other
+  (let ((window (rl:make-offscreen-window 20 20)))
+    (uiop:with-temporary-file (:pathname path :type "png")
+      (handler-bind ((error (lambda (condition) (declare (ignore condition)) (invoke-restart 'continue))))
+        (rl:frame window (lambda ()
+                           (rl:clear rl:+red+)
+                           (rl:save-screenshot path)
+                           ;; A file is not a directory.
+                           (rl:save-screenshot (format nil "~A/no.png" (namestring path))))))
+      (is (= rl:+red+ (rl:pixel (rl:load-image path) 5 5))))))
+
+(test the-clock-goes-on-while-the-window-waits
+  (let* ((window (rl:make-offscreen-window 20 20)) (times '())
+         (step (rl::frame-stepper window (lambda () (push (list (rl:elapsed-time) (rl:frame-time)) times)) nil t)))
+    (dotimes (i 4) (funcall step))
+    (is (= 3 (length times)) "After three frames nothing happens, and it waits.")
+    (sleep 0.2)
+    (rl:post-event window '(:key-down :a))
+    (funcall step)
+    (destructuring-bind ((time dt) (before first-dt) &rest more) times
+      (declare (ignore first-dt more))
+      (is (<= 0.2 (- time before)))
+      (is (near dt 1/60 0.001) "The frame after a wait is no longer than others."))))
+
+(test the-first-frames-are-counted-right
+  (let ((window (rl:make-offscreen-window 20 20)) (seen '()))
+    (dotimes (i 5) (rl:frame window (lambda () (push (rl:fps) seen))))
+    (is (equal '(60 60 60 60 60) seen))))
+
+(test time-in-the-debugger-is-not-made-up-for
+  (let* ((window (rl:make-offscreen-window 20 20)) (times '()) (fail t)
+         (step (rl::frame-stepper window (lambda ()
+                                           (push (rl:frame-time) times)
+                                           (when (shiftf fail nil) (sleep 0.3) (error "Something to look at.")))
+                                  nil nil)))
+    (handler-bind ((error (lambda (condition) (declare (ignore condition)) (invoke-restart 'rl:skip-frame))))
+      (funcall step))
+    (funcall step)
+    (is (< (first times) 0.2))))
+
+(test a-voice-that-waits-keeps-no-window-awake
+  (let* ((rl::*voices* '()) (window (rl:make-offscreen-window 20 20)) (drawn 0)
+         (step (rl::frame-stepper window (lambda () (incf drawn)) nil t)))
+    (setf (rl:voice-paused (rl:play-sound (rl:tone 440 1))) t)
+    (dotimes (i 6) (funcall step))
+    (is (= 3 drawn))))
+
+(test a-frame-goes-on-after-the-frames-inside-it
+  (let ((window (rl:make-offscreen-window 20 20)) (inside 0) outer inner)
+    (uiop:with-temporary-file (:pathname path :type "png")
+      (let ((image (rl:frame window (lambda ()
+                                      (rl:clear rl:+red+)
+                                      (rl:set-cursor :text)
+                                      (rl:expect-back)
+                                      (rl:save-screenshot path)
+                                      (setf outer rl::*atlas*)
+                                      (rl:frames-until (lambda ()
+                                                         (rl:clear rl:+blue+)
+                                                         (rl:keep-picture)
+                                                         (setf inner rl::*atlas*)
+                                                         (< 2 (incf inside))))
+                                      (rl:draw-rectangle 0 0 5 5 rl:+green+)))))
+        (is (= 3 inside))
+        (is (= rl:+green+ (rl:pixel image 2 2)) "It is drawn, though the last frame inside kept its picture.")
+        (is (= rl:+red+ (rl:pixel (rl:load-image path) 10 10)) "The picture it asked for is of itself.")
+        (is (eq :text (rl::win-cursor window)))
+        (is-true (rl::win-back window))
+        ;; The frames inside may fill their atlas and empty it; the one around has drawn with places in its own.
+        (is (not (eq outer inner)))
+        (is (eq outer (rl::win-atlas window)))))))
+
+(test a-window-in-memory-has-voices-of-its-own
+  (let ((rl::*voices* '()) (window (rl:make-offscreen-window 20 20)) (sound (rl:tone 440 0.1)) playing)
+    (rl:frame window (lambda () (rl:play-sound sound) (setf playing (rl:playing-p sound))))
+    (is-true playing)
+    (is (null rl::*voices*))
+    ;; Nobody hears it, but it still ends.
+    (dotimes (i 20) (rl:frame window (lambda () (setf playing (rl:playing-p sound)))))
+    (is-false playing)))
+
+(test a-finger-left-of-the-window-still-moves
+  (let ((moved nil))
+    (with-frames () (setf moved (rl:mouse-dy))
+      (frames '((:mouse-down :left 1 :touch -3 100)) '((:mouse-move -3 140 0 40 :touch)))
+      (is (= 40 moved)))))
+
+(test a-long-frame-takes-a-fling-no-farther
+  (flet ((glide (first)
+           (let ((input (rl::make-input)) (total 0.0))
+             (setf (rl::input-pointer input) :touch (rl::input-speed-y input) 1200.0)
+             (loop for dt = first then 1/60
+                   do (rl::follow-finger input (float dt 1.0))
+                      (incf total (rl::input-pan-y input))
+                   until (zerop (rl::input-speed-y input)))
+             total)))
+    (is (near (glide 1/60) (glide 0.5) 10))
+    (is (near (glide 1/60) (glide 3) 10))))
+
 (test everything-exported-is-documented
   (dolist (package '(#:raclette #:raclette.ui #:raclette.layout))
     (do-external-symbols (symbol package)

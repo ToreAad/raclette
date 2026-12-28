@@ -191,11 +191,16 @@ draw list. Events are lists, such as `(:mouse-down :left)`, the same from SDL an
 
 An error in the function leaves the window open, with the restarts `retry-frame`, `skip-frame`
 and `close-window`. The thread that called `run` makes every frame; other threads hand it work
-with `call-in-window`, which only the window on the desktop takes up.
+with `call-in-window`, which only the window on the desktop takes up, at the beginning of a frame, where an error
+in the work has the same restarts. What waits when the window closes is forgotten. Time spent putting an error
+right is not made up for by the next frame, and the frame after a wait under `:idle` is a sixtieth of a second,
+though the clock has gone on.
 
 `frames-until` runs the same loop inside a frame. The frame around it keeps its draw list, and the
 frames inside get one of their own, since the state of drawing, such as clips and transforms, is
-in the draw list.
+in the draw list. They get an atlas of their own too, since the frame around has drawn with places in its
+atlas, which must not be emptied. The cursor, the screenshots and what else the frame around asked for are
+set aside and put back.
 
 Sound is mixed at the end of each frame, a little more than will be heard before the next. A
 `sound-stream` is a sound whose samples are only those that wait: its function is called for more
@@ -215,7 +220,8 @@ the loop rests for 8 ms instead.
 
 What lasts from one frame to the next belongs to a window, so that a test can draw in a
 window in memory while another window is open, in another thread, and neither sees the other.
-The window has its input, its draw list and its atlas. The libraries above keep more: the
+The window has its input, its draw list and its atlas, and the voices that play in it: what a window in
+memory plays nobody hears. The libraries above keep more: the
 user interface where its panes are, the layout how far its boxes have scrolled. Each keeps
 that in a variable of its own and names it with `keep-by-window`; `step-window` then binds the
 variable, for the frame, to the value the window has of it.
@@ -223,7 +229,8 @@ variable, for the frame, to the value the window has of it.
 The one window on the desktop is the exception: it uses the values the variables have
 everywhere. So `load-layout` can be called before `run`, and a REPL can ask the open window's
 user interface something, without a frame around the question. There are two locks, for the two lists that a
-REPL adds to while the window takes from them: the work of `call-in-window`, and the voices that play. Of all else
+REPL adds to while the window takes from them: the work of `call-in-window` with the events of `post-event`,
+and the voices that play. Of all else
 that two threads could both change, either each has its own, or it is a table made for that, as the
 widths of a font's characters are.
 

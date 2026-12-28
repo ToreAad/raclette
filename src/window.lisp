@@ -135,15 +135,16 @@ then Escape in the next frame. Otherwise it closes the window. raclette.ui does 
 
 (defun fps ()
   "Frames drawn a second, on average over the last 60."
-  (let ((sum (reduce #'+ (win-dts (the-window)))))
-    (if (plusp sum) (round (min 60 (max 1 (win-frames (the-window)))) sum) 0)))
+  ;; Each frame that was drawn has left how long it took.
+  (let* ((times (win-dts (the-window))) (sum (reduce #'+ times)))
+    (if (plusp sum) (round (count-if #'plusp times) sum) 0)))
 
 (defun close-window (&optional (window (the-window)))
   "Close the window after this frame; or at once, if it is from OPEN-WINDOW."
   (setf (win-closing window) t)
   (when (shiftf (win-own-loop window) nil)
     (unwind-protect (backend-close (win-backend window))
-      (setf *voices* '() *open* nil)))
+      (forget-open-window)))
   nil)
 
 (defun keep-picture ()
@@ -153,9 +154,10 @@ that it has nothing new to show, which spares the graphics card, and in a web pa
   nil)
 
 (defun request-frame (&optional (count 1))
-  "Draw COUNT more frames though nothing happens: for a window run with :IDLE."
-  (when *window*
-    (setf (win-wanted *window*) (max count (win-wanted *window*))))
+  "Draw COUNT more frames though nothing happens: for a window run with :IDLE. Another thread,
+which has something new to show, asks the window on the desktop."
+  (let ((window (or *window* *open*)))
+    (when window (setf (win-wanted window) (max count (win-wanted window)))))
   nil)
 
 (defconstant +wheel-step+ 60.0 "How far a notch of the mouse wheel scrolls.")
@@ -215,15 +217,26 @@ read a canvas while a window is open: see MAKE-CANVAS."
 (defvar *jobs-lock* (bt:make-lock "raclette jobs"))
 
 (defun call-in-window (function)
-  "Have FUNCTION called in the thread of the window on the desktop, between two
-frames. Use it from a REPL to change what the frames also change."
+  "Have FUNCTION called in the thread of the window on the desktop, at the beginning
+of its next frame. Use it from a REPL to change what the frames also change. An error
+in FUNCTION can be put right as one in a frame can."
   (bt:with-lock-held (*jobs-lock*)
     (setf *jobs* (append *jobs* (list function))))
   nil)
 
 (defun do-jobs ()
-  (when *jobs*
-    (mapc #'funcall (bt:with-lock-held (*jobs-lock*) (shiftf *jobs* '())))))
+  "Do the work that other threads handed over, a piece at a time, so that an error in one loses none of the rest."
+  (loop for job = (and *jobs* (bt:with-lock-held (*jobs-lock*) (pop *jobs*)))
+        while job do (funcall job)))
+
+(defun forget-open-window ()
+  "No window is open on the desktop any more: nothing plays, and no work waits for it."
+  (bt:with-lock-held (*voices-lock*) (setf *voices* '()))
+  (bt:with-lock-held (*jobs-lock*) (setf *jobs* '()))
+  (setf *open* nil))
+
+;;; A window in memory plays its sounds to nobody, and no other window hears them.
+(keep-by-window '*voices* (constantly '()))
 
 ;;; One frame.
 
@@ -246,9 +259,8 @@ frames. Use it from a REPL to change what the frames also change."
          (apply-event (win-input window) event)))))
 
 (defun pump-sound (window)
-  "Keep a little sound waiting to be heard. While a window is open on the
-desktop, the sound is its alone."
-  (when (and *voices* (or (null *open*) (eq window *open*)))
+  "Keep a little sound waiting to be heard."
+  (when *voices*
     (let ((queued (backend-sound-queued (win-backend window))))
       (if queued
           (let ((missing (- (round (* +sample-rate+ (max *sound-ahead* (* 2 (min 0.1 (win-dt window)))))) queued)))
@@ -276,9 +288,11 @@ Begin with CLEAR: what was there before may be gone, or not."
   (backend-draw (win-backend window) (win-draw-list window) (win-width window) (win-height window)))
 
 (defun draw-frame (window function)
-  "Call FUNCTION and draw what it asks for."
+  "Call FUNCTION and draw what it asks for. The work of other threads is done first, here, where an error
+in it can be put right as one in FUNCTION can."
   (begin-drawing window)
   (setf (win-next-cursor window) :default (win-next-text window) nil (win-back window) nil (win-unchanged window) nil)
+  (when (eq window *open*) (do-jobs))
   (funcall function)
   (unless (win-unchanged window) (finish-drawing window)))
 
@@ -287,10 +301,13 @@ Begin with CLEAR: what was there before may be gone, or not."
 FUNCTION can be put right while the window waits."
   (loop
     (restart-case (return (progn (draw-frame window function) t))
+      ;; The time it took to put right is not time that the next frame is to make up for.
       (retry-frame ()
-        :report "Draw the frame again, with the definitions there are now.")
+        :report "Draw the frame again, with the definitions there are now."
+        (setf (win-stepped window) (now)))
       (skip-frame ()
         :report "Give up on this frame and go on with the next."
+        (setf (win-stepped window) (now))
         (return nil))
       (close-window ()
         :report "Close the window."
@@ -299,24 +316,26 @@ FUNCTION can be put right while the window waits."
 
 (defun take-screenshots (window)
   "Write the pictures that SAVE-SCREENSHOT asked for. This is before the picture is shown: afterwards it may be gone."
-  (dolist (path (shiftf (win-screenshots window) '()))
-    (save-image (backend-read (win-backend window) nil) path)))
+  (loop for path = (pop (win-screenshots window))
+        while path
+        do (with-simple-restart (continue "Go on without the picture ~A." path)
+             (save-image (backend-read (win-backend window) nil) path))))
 
 (defun new-events (window seconds)
   "What happened to WINDOW since the last call, waiting up to SECONDS for something."
-  (let ((posted (reverse (shiftf (win-posted window) '()))))
+  (let ((posted (reverse (bt:with-lock-held (*jobs-lock*) (shiftf (win-posted window) '())))))
     (append posted (backend-events (win-backend window) (if posted 0.0 seconds)))))
 
 (defun post-event (window event)
   "Have EVENT happen to WINDOW, as if the user did it. An event is a list such as (:key-down :a) or
 (:close): docs/testing.md lists them. For tests and demonstrations."
-  (push event (win-posted window))
+  (bt:with-lock-held (*jobs-lock*) (push event (win-posted window))) ; a REPL may do this while the window takes them
   nil)
 
-(defun step-window (window function events dt)
+(defun step-window (window function events dt &optional (passed dt))
   "Take EVENTS, let DT seconds pass, and draw one frame of WINDOW with FUNCTION.
 An error in FUNCTION can be put right while the window waits: the restarts are
-RETRY-FRAME, SKIP-FRAME and CLOSE-WINDOW."
+RETRY-FRAME, SKIP-FRAME and CLOSE-WINDOW. PASSED is how much later it is, if that is not DT."
   (let ((*window* window) (*input* (win-input window)) (*draw-list* (win-draw-list window))
         (*atlas* (win-atlas window)))
     (flet ((draw ()
@@ -324,8 +343,7 @@ RETRY-FRAME, SKIP-FRAME and CLOSE-WINDOW."
              (follow-finger (win-input window) (f32 dt))
              (setf (win-dt window) (f32 dt)
                    (aref (win-dts window) (mod (win-frames window) 60)) (f32 dt))
-             (incf (win-time window) dt)
-             (when (eq window *open*) (do-jobs))
+             (incf (win-time window) passed)
              (when (let ((*drawing* window)) (draw-frame-or-not window function))
                (cond ((win-unchanged window)
                       ;; Showing a picture is what waits for the screen, and now there is none to show.
@@ -350,15 +368,16 @@ true until the window closes. FPS and IDLE are as for RUN."
     (lambda ()
       (let ((missing (if fps (- (/ 1d0 fps) (- (now) (win-stepped window))) 0)))
         (when (or (<= missing 0) (backend-rest (win-backend window) missing))
-          (let* ((quiet (and idle (<= settling 0) (<= (win-wanted window) 0) (null *voices*) (null *jobs*)))
+          (let* ((quiet (and idle (<= settling 0) (<= (win-wanted window) 0) (every #'voice-paused *voices*) (null *jobs*)))
                  (events (new-events window (if quiet 0.1 0.0))))
             (when events (setf settling 3))
             (when (or (not quiet) events (plusp (win-wanted window)) *jobs*)
-              ;; While another program had the screen, no time went by for this one.
+              ;; While another program had the screen, no time went by for this one. After a wait a frame is
+              ;; no longer than others, so that nothing jumps, but the clock shows how long the wait was.
               (let* ((time (now)) (dt (- time (shiftf (win-stepped window) time))) (away (find :foreground events :key #'first)))
                 ;; A frame that was asked for is this one, and what this one asks for is the next.
                 (when (plusp (win-wanted window)) (decf (win-wanted window)))
-                (step-window window function events (if (or quiet away) (/ 60d0) dt)))
+                (step-window window function events (if (or quiet away) (/ 60d0) dt) (if away (/ 60d0) dt)))
               (decf settling)))))
       (not (win-closing window)))))
 
@@ -388,7 +407,7 @@ thread of the process; START calls it in a new one."
     (backend-loop (win-backend window) (frame-stepper window function fps idle)
                   (lambda ()
                     (unwind-protect (backend-close (win-backend window))
-                      (setf *voices* '() *open* nil)))))
+                      (forget-open-window)))))
   nil)
 
 (defun frames-until (function)
@@ -399,11 +418,17 @@ outside WITH-UI if FUNCTION uses that. It does not work in a web page, where a f
 anything can happen."
   (let ((window (or *drawing* (error "FRAMES-UNTIL works only in a frame."))) (result nil))
     #+emscripten (error "A web page cannot wait inside a frame of ~S." window)
-    (let ((list (win-draw-list window))
+    ;; The frame around this has drawn with places in its atlas, which a frame inside would empty when it is
+    ;; full. So the frames inside have an atlas of their own too, and what the frame around asked for waits.
+    (let ((list (win-draw-list window)) (atlas (win-atlas window))
+          (cursor (win-next-cursor window)) (text (win-next-text window)) (back (win-back window))
+          (unchanged (win-unchanged window)) (screenshots (shiftf (win-screenshots window) '()))
           (step (frame-stepper window (lambda () (setf result (funcall function))) (win-fps window) (win-idle window))))
-      (setf (win-draw-list window) (make-draw-list))
+      (setf (win-draw-list window) (make-draw-list) (win-atlas window) (make-atlas))
       (unwind-protect (loop while (and (funcall step) (not result)))
-        (setf (win-draw-list window) list)
+        (setf (win-draw-list window) list (win-atlas window) atlas
+              (win-next-cursor window) cursor (win-next-text window) text (win-back window) back
+              (win-unchanged window) unchanged (win-screenshots window) (append screenshots (win-screenshots window)))
         ;; The key that ended the waiting is not for the frame around it.
         (begin-input (win-input window)))
       result)))
