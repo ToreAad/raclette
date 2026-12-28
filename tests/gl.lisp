@@ -88,6 +88,21 @@
 (check-own-loop nil)
 (check-own-loop t)
 
+(defun check-stopping ()
+  "The signal that asks a program to stop closes its window, and RUN returns. Later it is SBCL's again."
+  (dotimes (i 2)
+    (let ((frames 0))
+      (rl:run (lambda ()
+                (rl:clear rl:+black+)
+                (when (= (incf frames) 3)
+                  (uiop:run-program (list "kill" "-TERM" (princ-to-string (sb-unix:unix-getpid)))))
+                (when (= frames 600) (rl:close-window)))
+              :vsync nil :fps 60)
+      (unless (<= 3 frames 599)
+        (format t "SIGTERM did not close the window.~%")
+        (setf *failed* t)))))
+(check-stopping)
+
 ;; What moves with the clock may differ more; a shader is not drawn in software.
 (check '#:hello 0.01)
 (check '#:shapes 0.06)

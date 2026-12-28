@@ -66,6 +66,8 @@ becomes 1/w, and what is to be blended in perspective is multiplied by that."
               (cond ((and (< fx 0.004) (< fy 0.004)) (texel x y))
                     ((and (> fx 0.996) (> fy 0.996)) (texel (1+ x) (1+ y)))
                     (t (let ((a (texel x y)) (b (texel (1+ x) y)) (c (texel x (1+ y))) (d (texel (1+ x) (1+ y))))
+                         ;; Around and inside letters they are often the same.
+                         (when (= a b c d) (return-from sample-image a))
                          (flet ((channel (at)
                                   (declare (type (integer 0 24) at))
                                   (flet ((part (color) (f32 (logand 255 (ash color (- at))))))
@@ -178,11 +180,26 @@ the line on its left or along its top."
                          (small-vector (* -256 (- cy by)) (* -256 (- ay cy)) (* -256 (- by ay)))
                          (small-vector (* 256 (- cx bx)) (* 256 (- ax cx)) (* 256 (- bx ax)))))))))
 
+(declaim (inline triangle-run))
+(defun triangle-run (edges across count)
+  "The first of the COUNT pixels of a row, and the one after the last, for which none of the three EDGES
+is negative; they change by ACROSS from one pixel to the next."
+  (declare (type (simple-array fixnum (3)) edges across) (type (unsigned-byte 32) count))
+  (let ((first 0) (end count))
+    (declare (type (unsigned-byte 32) first end))
+    (dotimes (i 3 (values first end))
+      (let ((edge (aref edges i)) (step (aref across i)))
+        (declare (type (signed-byte 60) edge step))
+        (cond ((plusp step)
+               (when (minusp edge) (setf first (max first (min count (ceiling (- edge) step))))))
+              ((minusp edge) (setf end 0))
+              ((minusp step) (setf end (min end (1+ (floor edge (- step)))))))))))
+
 (defun fill-triangle (surface state bounds a b c scale edges across down)
   "Draw the pixels in BOUNDS for which none of the three EDGES is negative. They
 change by ACROSS from one pixel to the next and by DOWN from row to row; times
 SCALE, they are the shares of the corners A, B and C."
-  (declare (type corner a b c) (type (simple-array fixnum (*)) edges across down) (type single-float scale))
+  (declare (type corner a b c) (type (simple-array fixnum (3)) edges across down) (type single-float scale))
   (let* ((target (surface-image surface)) (pixels (image-pixels target)) (stride (image-width target))
          (image (state-image state)) (mode (state-blend state))
          (depths (and (state-projection state) (surface-depth-buffer surface)))
@@ -192,15 +209,18 @@ SCALE, they are the shares of the corners A, B and C."
     (destructuring-bind (x0 y0 x1 y1) bounds
       (declare (type fixnum x0 y0 x1 y1))
       (loop for y of-type fixnum from y0 below y1
-            do (let ((wa (aref edges 0)) (wb (aref edges 1)) (wc (aref edges 2)) (line (the fixnum (* y stride))))
-                 (declare (type fixnum wa wb wc line))
-                 (loop for at of-type fixnum from (+ line x0) below (+ line x1)
-                       do (when (>= (logior wa wb wc) 0)
-                            (if flat
-                                (setf (aref pixels at) (mix-pixel color (aref pixels at) mode))
-                                (let ((fa (* scale wa)) (fb (* scale wb)))
-                                  (blend-pixel pixels depths at mode image a b c fa fb (- 1.0 fa fb)))))
-                          (incf wa (aref across 0)) (incf wb (aref across 1)) (incf wc (aref across 2))))
+            do (multiple-value-bind (first end) (triangle-run edges across (- x1 x0))
+                 (declare (type fixnum first end))
+                 (cond ((>= first end))
+                       (flat (fill-pixels pixels stride (+ x0 first) y (+ x0 end) (1+ y) color mode))
+                       (t (let ((wa (+ (aref edges 0) (the fixnum (* first (aref across 0)))))
+                                (wb (+ (aref edges 1) (the fixnum (* first (aref across 1)))))
+                                (start (+ x0 (the fixnum (* y stride)))))
+                            (declare (type fixnum wa wb start))
+                            (loop for at of-type fixnum from (+ start first) below (+ start end)
+                                  do (let ((fa (* scale wa)) (fb (* scale wb)))
+                                       (blend-pixel pixels depths at mode image a b c fa fb (- 1.0 fa fb)))
+                                     (incf wa (aref across 0)) (incf wb (aref across 1)))))))
                (dotimes (i 3) (incf (aref edges i) (aref down i)))))))
 
 ;;; Upright rectangles. The two triangles of one would give the same pixels, many
@@ -245,6 +265,35 @@ one colour, as %QUAD makes them; else nil."
 (declaim (inline clear-p))
 (defun clear-p (color) (zerop (logand 255 (the color color))))
 
+(defun column-runs (columns)
+  "Where in COLUMNS each run of the same texel begins, and at last their number; nil unless the runs are long."
+  (declare (type (simple-array fixnum (*)) columns))
+  (let ((count (length columns)))
+    (when (< (* 4 (abs (- (aref columns (1- count)) (aref columns 0)))) count)
+      (coerce (append (loop for i of-type fixnum from 0 below count
+                            when (or (zerop i) (/= (aref columns i) (aref columns (1- i)))) collect i)
+                      (list count))
+              '(simple-array fixnum (*))))))
+
+(defun copy-enlarged (pixels stride x0 y0 runs columns rows image color mode)
+  "As COPY-PIXELS, for an image drawn so large that a row is a few RUNS of one colour."
+  (declare (type u32-vector pixels) (type fixnum stride x0 y0) (type color color)
+           (type (simple-array fixnum (*)) runs columns rows))
+  (let ((texels (image-pixels image)) (width (image-width image)) (over (eq mode :alpha)) (plain (= color +white+)))
+    (loop for row across rows for line of-type fixnum from (the fixnum (+ x0 (the fixnum (* y0 stride)))) by stride
+          do (loop for i of-type fixnum from 0 below (1- (length runs))
+                   do (let* ((start (aref runs i))
+                             (texel (aref texels (+ (aref columns start) (the fixnum (* row width)))))
+                             (source (if (or plain (and over (clear-p texel))) texel (modulate color texel))))
+                        (declare (type color source))
+                        (unless (and over (clear-p source))
+                          (if (and over (= 255 (logand 255 source)))
+                              ;; Not FILL, whose beginning takes longer than most of these.
+                              (loop for at of-type fixnum from (+ line start) below (+ line (aref runs (1+ i)))
+                                    do (setf (aref pixels at) source))
+                              (loop for at of-type fixnum from (+ line start) below (+ line (aref runs (1+ i)))
+                                    do (setf (aref pixels at) (mix-pixel source (aref pixels at) mode))))))))))
+
 (defun copy-pixels (pixels stride x0 y0 columns rows image color mode)
   "Draw IMAGE from X0, Y0, multiplied by COLOR. COLUMNS and ROWS say which texel each pixel has."
   (declare (type u32-vector pixels) (type fixnum stride x0 y0) (type color color)
@@ -285,14 +334,19 @@ one colour, as %QUAD makes them; else nil."
                    (fill-pixels pixels stride x0 y0 x1 y1
                                 (if image (modulate color (sample-image image u0 v0)) color) mode))
                   ((or (eq (image-filter image) :nearest) (and (whole-steps-p u du) (whole-steps-p v dv)))
-                   (copy-pixels pixels stride x0 y0 (texel-places u du (- x1 x0) (image-width image))
-                                (texel-places v dv (- y1 y0) (image-height image)) image color mode))
+                   (let* ((columns (texel-places u du (- x1 x0) (image-width image)))
+                          (rows (texel-places v dv (- y1 y0) (image-height image)))
+                          (runs (column-runs columns)))
+                     (if runs
+                         (copy-enlarged pixels stride x0 y0 runs columns rows image color mode)
+                         (copy-pixels pixels stride x0 y0 columns rows image color mode))))
                   (t (loop for y of-type fixnum from y0 below y1
                            do (loop for x of-type fixnum from x0 below x1
                                     for at of-type fixnum from (+ x0 (the fixnum (* y stride)))
                                     do (let ((texel (sample-image image (+ u (* du (- x x0))) (+ v (* dv (- y y0))))))
-                                         (setf (aref pixels at)
-                                               (mix-pixel (modulate color texel) (aref pixels at) mode)))))))))))))
+                                         (unless (and (clear-p texel) (eq mode :alpha))
+                                           (setf (aref pixels at)
+                                                 (mix-pixel (modulate color texel) (aref pixels at) mode))))))))))))))
 
 (defun draw-software-line (surface state bounds a b)
   "Draw a line one pixel wide between the corners A and B on the screen."

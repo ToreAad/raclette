@@ -77,6 +77,19 @@
                      (is (<= (loop for a across quick for b across slow count (not (near-color a b 6))) 40)
                          "~A ~A at ~A" filter blend (list x y width height)))))))))
 
+(test a-row-of-a-triangle-is-the-pixels-inside-its-edges
+  (let ((random (sb-ext:seed-random-state 1)) (count 40))
+    (flet ((three (limit) (rl::small-vector (- (random limit random) (floor limit 2)) (- (random limit random) (floor limit 2))
+                                            (- (random limit random) (floor limit 2)))))
+      (dotimes (n 2000)
+        (let* ((edges (three 200)) (across (three 21))
+               (inside (loop for i below count
+                             when (every (lambda (edge step) (>= (+ edge (* i step)) 0)) edges across) collect i)))
+          (multiple-value-bind (first end) (rl::triangle-run edges across count)
+            (unless (equal inside (loop for i from first below end collect i))
+              (fail "~A by ~A: ~A to ~A, not ~A" edges across first end inside)))))
+      (pass))))
+
 (defun ink-area (draw)
   "How many pixels DRAW covers with black, on white, counting those half covered as halves."
   (let ((image (rl:with-image (100 100) (rl:clear rl:+white+) (funcall draw))))

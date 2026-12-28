@@ -106,7 +106,7 @@ window in memory is the one it always draws on, so copy it to keep it."
            (renderer (if (cffi:null-pointer-p window) window (sdl-create-renderer window (cffi:null-pointer)))))
       (when (cffi:null-pointer-p renderer)
         (let ((reason (sdl-get-error)))
-          (sdl-quit)
+          (quit-sdl)
           (error "No window could be opened: ~A" reason)))
       (sdl-set-render-vsync renderer (if vsync 1 0))
       (let ((desktop (prepare-desktop (make-software-desktop :window window :renderer renderer) in-pixels)))

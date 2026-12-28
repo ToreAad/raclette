@@ -1,0 +1,32 @@
+#+TITLE: 029 Stop when told to, and draw faster in memory
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Platforms and shipping
+:DEPENDS: 028
+:CREATED: 2026-12-28
+:END:
+
+* Goal
+A program ends when the system asks it to, and an interface with rounded shapes is drawn quickly without a graphics card.
+
+* Scope
+- SIGTERM while a window is open
+- Triangles of one colour, and pictures drawn large, in the software renderer
+
+* Acceptance criteria
+- The workbench ends when it gets SIGTERM
+- The software renderer draws the same pixels as before
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../src/sdl.lisp][src/sdl.lisp]], [[file:../src/software.lisp][src/software.lisp]]
+
+* Results
+- The workbench hung for ever on SIGTERM: SBCL left SDL in the middle of a call, and closing the window waited for it. SDL now
+  gets the signal while a window is open, and the window closes. =tests/gl.lisp= sends it twice
+- The software renderer finds where the inside of a triangle begins and ends in each row, and draws the pixels of a picture
+  drawn large in runs. 300 pictures of random shapes, text and images are the same, pixel by pixel
+- clonsol's new sprite editor went from 23 to 11 ms at 1920 by 1080, partly by asking for text of whole sizes
+- A program that never ends its frame is not stopped by SIGTERM while its window is open; SIGKILL stops it

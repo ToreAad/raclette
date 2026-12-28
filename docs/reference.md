@@ -24,7 +24,8 @@ drawn a second; with VSYNC the screen does. IDLE, for tools more than for games,
 draws only when something happens or REQUEST-FRAME was called. SAMPLES smooths
 edges in space.
 
-RUN returns when the window closes; in a web page it returns at once, and the
+RUN returns when the window closes, as it also does when the system asks the
+program to stop; in a web page it returns at once, and the
 page draws the frames. On macOS it must be called in the first
 thread of the process; START calls it in a new one.
 ```

@@ -68,7 +68,8 @@ the backend.
 
 Most triangles come in pairs that make an upright rectangle: letters, plain rectangles, images. The software
 renderer knows these and copies or fills them row by row, which gives the same pixels as the triangles would.
-A test compares the two ways.
+A test compares the two ways. Of any other triangle it works out, for each row, where the pixels inside begin and
+end, and fills one of a single colour from the one to the other.
 
 ## Foreign code
 
@@ -80,6 +81,9 @@ the two meet, in `open-desktop`. A shader, as programs see it, is a structure wi
 - SDL is opened by name when the first window is, and never while loading or compiling.
 - Each function is looked up by name at its first call. The addresses are forgotten when the
   window closes, and before an executable is saved.
+- While a window is open SDL, and not SBCL, handles SIGTERM, and makes a wish to close the window of it. SBCL
+  would leave whatever is running at once, SDL in the middle of something too, and closing the window could then
+  wait for ever.
 - No function takes or returns a structure, and none calls back into Lisp. Events are read
   from memory at offsets SDL promises to keep.
 - OpenGL functions come from `SDL_GL_GetProcAddress`, so no OpenGL library is named.

@@ -293,12 +293,23 @@ structures of SDL_events.h, which SDL promises not to move."
   (garbage (list nil))                  ; a box of textures whose images are gone
   (canvases '()))                       ; weak pointers to what was drawn on
 
+;;; When the system asks the program to stop, with SIGTERM, SBCL leaves
+;;; whatever is running, there and then. That may be SDL in the middle of
+;;; something, and closing the window would then wait for it for ever. SDL
+;;; makes a request to close the window of it instead, but only where nobody
+;;; else handles the signal; so while a window is open, SBCL does not.
+
+(defun quit-sdl ()
+  (sdl-quit)
+  #+(and sbcl unix) (sb-sys:enable-interrupt sb-unix:sigterm #'sb-unix::sigterm-handler))
+
 (defun start-sdl ()
   (open-sdl)
+  #+(and sbcl unix) (sb-sys:enable-interrupt sb-unix:sigterm :default)
   (unless (truep (sdl-init (logior +sdl-init-video+ +sdl-init-gamepad+)))
     (let ((reason (sdl-get-error)))
       ;; Otherwise it keeps what it has read of the environment, and would fail again.
-      (sdl-quit)
+      (quit-sdl)
       (error "SDL did not start: ~A" reason))))
 
 (defun prepare-desktop (desktop in-pixels)
@@ -331,7 +342,7 @@ The window is not seen until SHOW-NATIVE-WINDOW."
       (let ((desktop (or (attempt samples) (and (plusp samples) (attempt 0)))))
         (unless desktop
           (let ((reason (sdl-get-error)))
-            (sdl-quit)
+            (quit-sdl)
             (error 'no-opengl :reason reason)))
         (sdl-gl-set-swap-interval (if vsync 1 0))
         (prepare-desktop desktop in-pixels)))))
@@ -349,7 +360,7 @@ The window is not seen until SHOW-NATIVE-WINDOW."
   (when (desktop-context desktop) (sdl-gl-destroy-context (desktop-context desktop)))
   (sdl-destroy-window (desktop-window desktop))
   (cffi:foreign-free (desktop-event desktop))
-  (sdl-quit)
+  (quit-sdl)
   (forget-entries))
 
 (defun window-metrics (desktop)
