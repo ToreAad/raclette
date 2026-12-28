@@ -25,7 +25,7 @@ stdenv.mkDerivation {
 
   src = lib.fileset.toSource {
     root = ../.;
-    fileset = lib.fileset.unions [ ../raclette.asd ../src ../assets ../examples ../web ../LICENSE ../NOTICE.md ];
+    fileset = lib.fileset.unions [ ../raclette.asd ../src ../assets ../examples ../ecl ../web ../LICENSE ../NOTICE.md ];
   };
 
   nativeBuildInputs = [ ecl emscripten nodejs ];
@@ -42,9 +42,10 @@ stdenv.mkDerivation {
 
     ${lib.optionalString (system != null) "cp -r ${src} ${directory}; chmod -R u+w ${directory}"}
     mkdir objects page
-    ecl --norc --load web/compile.lisp -- ${ecl-wasm}/target-info.lsp objects raclette.asd raclette ${systems}
+    ecl --norc --load ecl/compile.lisp -- web ${ecl-wasm}/target-info.lsp objects raclette.asd raclette ${systems}
 
     emcc web/raclette.c -I${ecl-wasm} -O2 -c -o objects/raclette.o
+    emcc ecl/pixels.c -O2 -c -o objects/pixels.o
     flags=(
       # The garbage collector finds Lisp objects on the stack only if the linker
       # spills pointers there, and that pass needs the names of functions.
@@ -57,7 +58,7 @@ stdenv.mkDerivation {
       ${lib.optionalString single "-sSINGLE_FILE=1"}
       ${lib.concatMapStringsSep " " (f: "--embed-file ${directory}/${f}@/${directory}/${f}") files}
     )
-    emcc objects/raclette.o objects/libraclette-web.a ${ecl-wasm}/libecl.a ${ecl-wasm}/libeclgc.a \
+    emcc objects/raclette.o objects/pixels.o objects/libraclette-lisp.a ${ecl-wasm}/libecl.a ${ecl-wasm}/libeclgc.a \
       ${ecl-wasm}/libeclgmp.a -lm "''${flags[@]}" -o page/raclette-web.js
     runHook postBuild
   '';

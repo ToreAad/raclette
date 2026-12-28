@@ -9,9 +9,7 @@
 #include <string.h>
 #include "raclette.h"
 
-#define GL_UNSIGNED_INT_8_8_8_8 0x8035
-
-extern void init_raclette_web(cl_object);
+extern void init_raclette_lisp(cl_object);
 
 /* What Lisp calls; the object Module.page is made in raclette.js. */
 
@@ -44,31 +42,6 @@ int page_open(const void *title, int length, int width, int height, int resizabl
   return emscripten_webgl_make_context_current(context) == EMSCRIPTEN_RESULT_SUCCESS;
 }
 
-/* The functions of WebGL that do not take a pixel as raclette has it, #xRRGGBBAA. */
-
-static void turn(const uint32_t *from, uint32_t *to, int count) {
-  for (int i = 0; i < count; i++) to[i] = __builtin_bswap32(from[i]);
-}
-
-void raclette_glTexImage2D(uint32_t target, int level, int internal, int width, int height, int border,
-                           uint32_t format, uint32_t type, const void *pixels) {
-  uint32_t *turned = NULL;
-  if (type == GL_UNSIGNED_INT_8_8_8_8) {
-    turned = malloc(4 * width * height);
-    turn(pixels, turned, width * height);
-    type = GL_UNSIGNED_BYTE;
-  }
-  glTexImage2D(target, level, internal, width, height, border, format, type, turned ? turned : pixels);
-  free(turned);
-}
-
-void raclette_glReadPixels(int x, int y, int width, int height, uint32_t format, uint32_t type, void *pixels) {
-  if (type == GL_UNSIGNED_INT_8_8_8_8) {
-    glReadPixels(x, y, width, height, format, GL_UNSIGNED_BYTE, pixels);
-    turn(pixels, pixels, width * height);
-  } else glReadPixels(x, y, width, height, format, type, pixels);
-}
-
 /* What the page calls. */
 
 static int call(const char *name, const uint32_t *text, int length) {
@@ -87,7 +60,7 @@ int main(int argc, char **argv) {
    * MP:REMCAS, which has nothing to do in this one. */
   cl_eval(c_string_to_object("(unless (fboundp 'mp::remcas)"
                              "  (setf (fdefinition 'mp::remcas) (lambda (symbol) (declare (ignore symbol)) nil)))"));
-  ecl_init_module(NULL, init_raclette_web);
+  ecl_init_module(NULL, init_raclette_lisp);
   emscripten_exit_with_live_runtime();
   return 0;
 }

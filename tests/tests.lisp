@@ -316,6 +316,55 @@ layout remember belongs to the window, so that is where to ask for it."
       (frames '((:mouse-move 6 6 1 1 :mouse)))
       (is (eq :mouse kind)))))
 
+(test a-finger-that-is-lifted-is-nowhere
+  (let ((at nil) (pressed 0))
+    (with-frames () (progn (setf at (list (rl:mouse-x) (rl:mouse-y))) (when (rl:mouse-pressed-p) (incf pressed)))
+      ;; The first event of a finger may come in a frame before the second.
+      (frames '((:mouse-move 50 60 0 0 :touch)))
+      (is (equal '(50.0 60.0) at))
+      (frames '((:mouse-down :left 1 :touch 50 60) (:finger-down 1 50 60)))
+      (is (equal '(50.0 60.0) at))
+      (frames '((:mouse-up :left) (:finger-up 1)) ())
+      (is (equal '(-1.0 -1.0) at))
+      ;; Nor does one move that comes down where the last one was.
+      (frames '((:mouse-down :left 1 :touch 50 60) (:mouse-up :left)))
+      (is (equal '(50.0 60.0) at))
+      (is (= 2 pressed)))))
+
+(test all-fingers-are-known
+  (with-frames () nil
+    (frames '((:finger-down 7 10 20) (:finger-down 9 30 40)) '((:finger-move 9 31 41)))
+    (is (equal '((7 10.0 20.0) (9 31.0 41.0)) (in-frame (rl:fingers))))
+    (frames '((:finger-up 7)))
+    (is (equal '((9 31.0 41.0)) (in-frame (rl:fingers))))
+    (frames '((:background)))
+    (is (null (in-frame (rl:fingers))))))
+
+(test back-goes-back-or-closes
+  (let ((popup t) (escapes 0) (window (rl:make-offscreen-window 40 40)))
+    (flet ((draw () (when popup (rl:expect-back)) (when (rl:key-pressed-p :escape) (incf escapes))))
+      (rl:frame window #'draw)
+      (rl:frame window #'draw '(:back))
+      (is (= 1 escapes))
+      (is (not (rl::win-closing window)))
+      (setf popup nil)
+      (rl:frame window #'draw)
+      (rl:frame window #'draw '(:back))
+      (is (= 1 escapes))
+      (is (rl::win-closing window)))))
+
+(test one-frame-takes-no-more-than-it-can-tell
+  (flet ((parts (events) (loop while events collect (multiple-value-bind (now later) (rl::split-events events)
+                                                      (setf events later) now))))
+    ;; A word that the keyboard on a screen corrects
+    (is (equal '(((:key-down :backspace) (:key-up :backspace)) ((:key-down :backspace) (:key-up :backspace) (:text "the")))
+               (parts '((:key-down :backspace) (:key-up :backspace) (:key-down :backspace) (:key-up :backspace) (:text "the")))))
+    ;; Two quick taps
+    (is (= 2 (length (parts '((:mouse-down :left 1) (:mouse-up :left) (:mouse-down :left 2) (:mouse-up :left))))))
+    (is (null (parts '())))
+    ;; A key that repeats itself
+    (is (= 1 (length (parts '((:key-down :a t) (:key-down :a t))))))))
+
 (test keys-go-by-what-is-printed-on-them
   (is (eq :a (rl::key-name 20 97)) "The key A of a French keyboard, where Q is on others.")
   (is (eq :ø (rl::key-name 51 #xF8)))
@@ -433,6 +482,85 @@ layout remember belongs to the window, so that is where to ask for it."
       ;; Released elsewhere, it does not count.
       (frames (list (list* :mouse-move at)) '((:mouse-down :left)) '((:mouse-move 390 290)) '((:mouse-up :left)))
       (is (= 1 clicks)))))
+
+(defun touch (x y &key (to-x x) (to-y y) (frames 6) (hold 0))
+  "Put a finger down at X, Y, let it rest for HOLD frames, move it in FRAMES frames to TO-X, TO-Y, and lift it."
+  (frames `((:mouse-down :left 1 :touch ,x ,y)))
+  (dotimes (i hold) (frames ()))
+  (unless (and (= x to-x) (= y to-y))
+    (loop for i from 1 to frames
+          do (frames `((:mouse-move ,(rl:lerp x to-x (/ i frames)) ,(rl:lerp y to-y (/ i frames))
+                                    ,(/ (- to-x x) frames) ,(/ (- to-y y) frames) :touch)))))
+  (frames '((:mouse-up :left)) ()))
+
+(test a-finger-scrolls-and-taps
+  (let ((clicks '()) (value 50) at slider)
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 0 :y 0 :width 400 :height 300 :fixed t :title-bar nil)
+            (dotimes (i 30)
+              (when (ui:button (format nil "Button ~D" i)) (push i clicks))
+              (when (= i 3) (where at)))
+            (ui:slider "Value" value 0 100)
+            (where slider)))
+      (apply #'touch at)
+      (is (equal '(3) clicks))
+      (let ((before (second at)))
+        ;; What the finger moves over does not click.
+        (touch (first at) (second at) :to-y (- (second at) 60))
+        (is (equal '(3) clicks))
+        (is (<= 45 (- before (second at))) "It scrolled, and goes on for a while.")
+        (dotimes (i 200) (frames ()))
+        (let ((still (second at)))
+          (frames () ())
+          (is (= still (second at)) "In the end it is still.")))
+      ;; A slider is pulled sideways, and scrolled over up and down.
+      (loop until (< (second slider) 280) do (touch 200 250 :to-y 100) (dotimes (i 200) (frames ())))
+      (touch (first slider) (second slider) :to-x (- (first slider) 60))
+      (is (< value 50))
+      (let ((now value))
+        (touch (first slider) (second slider) :to-y (+ (second slider) 40))
+        (is (= now value))))))
+
+(test a-long-press-is-the-right-button
+  (let ((clicks 0) (menus 0) at)
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 0 :y 0 :width 300 :height 200)
+            (ui:selectable "Thing" nil)
+            (when (ui:item-clicked-p) (incf clicks))
+            (when (ui:item-clicked-p :right) (incf menus))
+            (where at)))
+      (touch (first at) (second at) :hold 60)
+      (is (= 1 menus))
+      (touch (first at) (second at) :hold 5)
+      (is (= 1 menus)))))
+
+(test text-is-asked-for-where-it-is-edited
+  (let ((name "") (number 1) at other)
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 0 :y 0 :width 300 :height 200)
+            (ui:text-field "Name" name) (where at)
+            (ui:number-field "Number" number) (where other)))
+      (flet ((asked () (getf (rl::offscreen-settings (rl::win-backend *window*)) :text)))
+        (is (null (asked)))
+        (apply #'touch at)
+        (is (eq :text (fifth (asked))))
+        (apply #'touch other)
+        (is (eq :number (fifth (asked))))
+        ;; Whoever puts the keyboard away is done.
+        (frames '((:keyboard-hidden)) ())
+        (is (null (asked)))))))
+
+(test windows-stay-on-a-small-screen
+  (let ((ui:*style* (append ui:*touch-sizes* ui:*style*)) place)
+    (with-frames (200 300)
+        (ui:with-ui ()
+          (ui:window ("large" :x 100 :y 250 :width 500 :height 100) (ui:text "a")
+            (setf place (list (raclette.ui::pane-x raclette.ui::*pane*) (raclette.ui::pane-y raclette.ui::*pane*)
+                              (raclette.ui::pane-width raclette.ui::*pane*)))))
+      (is (equal '(0.0 200.0 200.0) place)))))
 
 (test disabled-does-nothing
   (let ((clicks 0) at)
@@ -1066,6 +1194,19 @@ layout remember belongs to the window, so that is where to ask for it."
     (in-frame (setf (lay:scroll-position "list") 99999))
     (frames () ())
     (is (near 500 (in-frame (lay:scroll-position "list")) 1))))
+
+(test a-finger-scrolls-boxes
+  (let ((clicks 0))
+    (with-frames (200 100)
+        (lay:with-layout ()
+          (lay:box (:id "list" :width :grow :height :grow :scroll :y :direction :column)
+            (dotimes (i 20)
+              (lay:box (:id (list :line i) :width :grow :height 30) (when (lay:clicked-p) (incf clicks))))))
+      (touch 50 50)
+      (is (= 1 clicks))
+      (touch 50 90 :to-y 30)
+      (is (= 1 clicks))
+      (is (<= 45 (in-frame (lay:scroll-position "list")))))))
 
 ;;; Documentation
 

@@ -149,7 +149,7 @@
         (let* ((row (eq (split-axis node) :row)) (id (make-id node (make-id :splitter)))
                (x (if row (- (node-x b) 6) (node-x node))) (y (if row (node-y node) (- (node-y b) 6)))
                (width (if row 8 (node-width node))) (height (if row (node-height node) 8)))
-          (multiple-value-bind (clicked hovered held) (interact id x y width height :tab nil)
+          (multiple-value-bind (clicked hovered held) (interact id x y width height :tab nil :pull t)
             (declare (ignore clicked))
             (when (or hovered held)
               (rl:set-cursor (if row :resize-x :resize-y))
@@ -165,12 +165,12 @@
       (draw-splitters a)
       (draw-splitters b))))
 
-(defun draw-tab (id title x y width height &key active close)
+(defun draw-tab (id title x y width height &key active close pull)
   "One tab. Returns true, as values, if it was clicked, is held, and was closed."
   (let ((closed (and close
                      (or active (mouse-over-p x y width height))
                      (draw-close-button (make-id :close id) (- (+ x width) 20) (+ y (/ (- height 16) 2)) 16))))
-    (multiple-value-bind (clicked hovered held) (interact id x y width height)
+    (multiple-value-bind (clicked hovered held) (interact id x y width height :pull pull)
       (rl:draw-rectangle x y width height
                          (cond (active (ink :window)) ((or hovered held) (ink :field-hot)) (t rl:+blank+))
                          :radius (list (style :radius) (style :radius) 0 0))
@@ -199,7 +199,7 @@ window out of the dock; one dragged along the row changes places."
                  (width (min room (+ (width-of title) (if (pane-close pane) 40 24))))
                  (id (make-id name (make-id :tab))))
             (multiple-value-bind (clicked held closed)
-                (draw-tab id title at (+ y 3) width (- height 3)
+                (draw-tab id title at (+ y 3) width (- height 3) :pull t
                           :active (equal name (leaf-active leaf)) :close (pane-close pane))
               (declare (ignore clicked))
               (when closed (funcall (pane-close pane)))

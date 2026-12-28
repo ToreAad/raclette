@@ -19,6 +19,7 @@
            #:retry-frame #:skip-frame
            #:window-width #:window-height #:window-density #:window-title #:window-focused-p
            #:fullscreen-p #:resize-window #:mouse-captured-p #:set-cursor #:clipboard
+           #:expect-text #:expect-back
            #:elapsed-time #:frame-time #:frame-count #:fps
            #:save-screenshot #:keep-picture
            #:no-sdl #:no-opengl)
@@ -33,7 +34,7 @@
   (:export #:key-down-p #:key-pressed-p #:key-released-p #:typed-text
            #:mouse-x #:mouse-y #:mouse-dx #:mouse-dy #:mouse-wheel
            #:mouse-down-p #:mouse-pressed-p #:mouse-released-p #:double-clicked-p
-           #:dropped-files #:events #:pointer-kind
+           #:dropped-files #:events #:pointer-kind #:fingers
            #:gamepads #:gamepad-down-p #:gamepad-pressed-p #:gamepad-axis)
   ;; Colours
   (:export #:color #:rgba #:hsv #:color-hsv #:red #:green #:blue #:alpha #:fade #:mix
@@ -79,18 +80,20 @@
   ;; What raclette.ui and raclette.layout use besides, and import by name.
   (:intern #:f32 #:*draw-list* #:make-draw-list #:reset-draw-list #:append-draw-list
            #:current-clip #:vertex-count #:move-vertices #:reserve-rectangle #:set-rectangle
-           #:keep-by-window #:glide #:+wheel-step+ #:parse-number #:keys-pressed))
+           #:keep-by-window #:glide #:+wheel-step+ #:parse-number #:keys-pressed
+           #:finger-pan #:finger-held #:keyboard-hidden-p))
 
 (defpackage #:raclette.ui
   (:use #:cl)
   (:local-nicknames (#:rl #:raclette) (#:tg #:trivial-garbage))
   (:import-from #:raclette #:f32 #:*draw-list* #:make-draw-list #:reset-draw-list #:append-draw-list
                 #:current-clip #:vertex-count #:move-vertices #:reserve-rectangle #:set-rectangle
-                #:keep-by-window #:glide #:+wheel-step+ #:parse-number #:keys-pressed)
+                #:keep-by-window #:glide #:+wheel-step+ #:parse-number #:keys-pressed
+                #:finger-pan #:finger-held #:keyboard-hidden-p)
   (:documentation "Windows with widgets in them, in immediate mode: after Dear ImGui.")
   (:export #:with-ui #:reset-ui #:wants-mouse-p #:wants-keyboard-p)
   ;; Style
-  (:export #:*style* #:*dark-style* #:*light-style* #:with-style #:style #:ink)
+  (:export #:*style* #:*dark-style* #:*light-style* #:*touch-sizes* #:with-style #:style #:ink)
   ;; Windows and other panes
   (:export #:window #:child #:popup #:open-popup #:close-popup #:popup-open-p #:context-menu #:modal
            #:tooltip #:hint #:focus-window)
@@ -127,6 +130,6 @@
 (defpackage #:raclette.layout
   (:use #:cl)
   (:local-nicknames (#:rl #:raclette))
-  (:import-from #:raclette #:f32 #:current-clip #:keep-by-window #:glide #:+wheel-step+)
+  (:import-from #:raclette #:f32 #:current-clip #:keep-by-window #:glide #:+wheel-step+ #:finger-pan)
   (:documentation "Boxes that find their own sizes and places: after Clay.")
   (:export #:with-layout #:box #:text #:hovered-p #:clicked-p #:box-rectangle #:scroll-position))

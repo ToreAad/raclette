@@ -28,11 +28,11 @@
     (setf (fill-pointer column) +most+))
   (vector-push-extend value column))
 
-(defun memory-in-use ()
-  "How many octets Lisp uses."
-  #+sbcl (sb-kernel:dynamic-usage)
-  #+ecl (nth-value 0 (si:gc-stats nil))
-  #-(or sbcl ecl) 0)
+(defvar *cost* #+sbcl "Memory in use, MB" #-sbcl "Time for a frame, ms" "What the lower plot shows.")
+(defun cost ()
+  "What the program costs: how much memory Lisp uses, or where it does not tell, how long a frame takes."
+  #+sbcl (/ (sb-kernel:dynamic-usage) 1e6)
+  #-sbcl (* 1000 (rl:frame-time)))
 
 (defun measure (time)
   "What instruments would tell at TIME. The one for the flow falls out now and then."
@@ -40,7 +40,7 @@
     (add-sample *times* time)
     (add-sample *pressures* (+ 4 (sin (* 1.3 time)) (* 0.4 (sin (* 5.1 time))) (noise 0.15)))
     (add-sample *flows* (when (< (mod time 7) 6.5) (+ 2 (* 0.8 (cos (* 0.7 time))) (noise 0.1))))
-    (add-sample *memory* (/ (memory-in-use) 1e6))))
+    (add-sample *memory* (cost))))
 
 (defun latest (column) (aref column (1- (length column))))
 
@@ -49,7 +49,7 @@
     (ui:text "Instruments")
     (ui:plot "instruments" (list (list "Pressure, bar" *pressures* :xs *times*) (list "Flow, l/s" *flows* :xs *times*))
              :x-low start :x-high now :low 0 :height half :x-format "~,1F s")
-    (ui:text "Memory in use, MB")
+    (ui:text "~A" *cost*)
     (ui:plot "memory" (list (list nil *memory* :xs *times*)) :x-low start :x-high now :low 0 :height :fill :x-format "~,1F s")))
 
 (defun frame ()
@@ -59,7 +59,7 @@
     (ui:window ("Signals" :x 0 :y 0 :width (rl:window-width) :height (rl:window-height) :fixed t :title-bar nil)
       (ui:checkbox "Measure" *measuring*)
       (ui:same-line)
-      (ui:slider "Seconds in view" *seconds* 1 60 :width 200)
+      (ui:slider "Seconds" *seconds* 1 60 :width 180)
       (show-plots))))
 
 (defun main ()

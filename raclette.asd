@@ -25,6 +25,7 @@
                (:file "sound")
                (:file "window")
                (:file "models")
+               (:file "foreign")
                (:file "sdl")
                (:file "gl")
                (:file "own-loop")
@@ -53,4 +54,5 @@
   :depends-on ("raclette" (:feature :sbcl "sb-introspect"))
   :pathname "examples/"
   :components ((:file "hello") (:file "shapes") (:file "bricks") (:file "paint") (:file "space") (:file "shader")
-               (:file "widgets") (:file "tasks") (:file "page") (:file "sounds") (:file "signals") (:file "workbench" :if-feature :sbcl)))
+               (:file "widgets") (:file "tasks") (:file "page") (:file "sounds") (:file "signals") (:file "gallery")
+               (:file "workbench" :if-feature :sbcl)))

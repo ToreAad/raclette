@@ -1,10 +1,12 @@
 (in-package #:raclette)
 
 ;;; OpenGL 3.3 draws the window that sdl.lisp opens, or in a web page, WebGL 2,
-;;; its near twin, the canvas that web/window.lisp finds. Draw lists do the thinking;
+;;; its near twin, the canvas that web/window.lisp finds, or on Android, OpenGL ES 3.0,
+;;; which WebGL 2 is made after. Draw lists do the thinking;
 ;;; what is left is to hand over three arrays and draw each command.
 
 #+emscripten (ffi:clines "#include \"web/raclette.h\"")
+#+android (ffi:clines "#include \"android/raclette.h\"")
 
 (defmacro define-gl (&body functions)
   `(progn
@@ -132,8 +134,8 @@
 ;;; Shaders. What a program draws with is in draw-list.lisp; here it is compiled.
 
 (defstruct program
-  "A shader as the graphics card of DESKTOP has it."
-  (name 0) (desktop nil) (source "") (locations (make-hash-table :test #'equal)))
+  "A shader as a graphics card has it. GARBAGE is the box of the desktop, which also tells one card from another."
+  (name 0) (garbage nil) (source "") (locations (make-hash-table :test #'equal)))
 
 (defvar *plain-shader*
   (make-shader "vec4 effect(vec4 color, sampler2D image, vec2 uv, vec2 position) {
@@ -192,15 +194,15 @@ void main() { result = effect(tint, raclette_image, place, where); }
       (gl-get-program-iv program +gl-link-status+ status)
       (when (zerop (cffi:mem-ref status :int))
         (error 'shader-error :log "Its parts do not fit together." :source source)))
-    (make-program :name program :desktop desktop :source source)))
+    (make-program :name program :garbage (desktop-garbage desktop) :source source)))
 
 (defun shader-program-for (desktop shader)
   "SHADER compiled for DESKTOP; again, if its source has changed."
   (let ((program (shader-program shader)))
-    (if (and program (eq desktop (program-desktop program)) (eq (program-source program) (shader-source shader)))
+    (if (and program (eq (desktop-garbage desktop) (program-garbage program)) (eq (program-source program) (shader-source shader)))
         program
         (prog1 (setf (shader-program shader) (compile-program desktop (shader-source shader)))
-          (when (and program (eq desktop (program-desktop program)))
+          (when (and program (eq (desktop-garbage desktop) (program-garbage program)))
             (gl-delete-program (program-name program)))))))
 
 (defun set-uniform (program name value)
@@ -224,34 +226,45 @@ void main() { result = effect(tint, raclette_image, place, where); }
 
 ;;; The window.
 
+(defun prepare-card (desktop)
+  "Tell the graphics card what vertices are like."
+  (setf (desktop-vertex-array desktop) (gl-name #'gl-gen-vertex-arrays)
+        (desktop-buffers desktop) (loop repeat 3 collect (gl-name #'gl-gen-buffers)))
+  (gl-bind-vertex-array (desktop-vertex-array desktop))
+  ;; A vertex is five floats, x y z u v, of four octets each, and a colour beside them.
+  (destructuring-bind (floats colors indices) (desktop-buffers desktop)
+    (gl-bind-buffer +gl-array-buffer+ floats)
+    (gl-enable-vertex-attrib-array 0)
+    (gl-vertex-attrib-pointer 0 3 +gl-float+ 0 20 (cffi:make-pointer 0))
+    (gl-enable-vertex-attrib-array 1)
+    (gl-vertex-attrib-pointer 1 2 +gl-float+ 0 20 (cffi:make-pointer 12))
+    (gl-bind-buffer +gl-array-buffer+ colors)
+    (gl-enable-vertex-attrib-array 2)
+    (gl-vertex-attrib-i-pointer 2 1 +gl-unsigned-int+ 0 (cffi:make-pointer 0))
+    (gl-bind-buffer +gl-element-array-buffer+ indices))
+  (gl-pixel-store-i +gl-unpack-alignment+ 4)
+  (gl-depth-func +gl-lequal+))
+
+(defun renew-card (desktop)
+  "Begin anew after the system took all there was on the graphics card, as Android may while another program has
+the screen. With a new box for garbage, no texture is of this card, so all are uploaded again. What was
+drawn on canvases since the window opened is lost."
+  (setf (desktop-garbage desktop) (list nil) (desktop-canvases desktop) '())
+  (prepare-card desktop))
+
 (defun open-desktop (title width height &rest options)
   "Open a window on the desktop; return its backend. OPTIONS are those of OPEN-NATIVE-WINDOW."
   (with-foreign-floats ()
     (let ((desktop (apply #'open-native-window title width height options)))
-      (setf (desktop-vertex-array desktop) (gl-name #'gl-gen-vertex-arrays)
-            (desktop-buffers desktop) (loop repeat 3 collect (gl-name #'gl-gen-buffers)))
-      (gl-bind-vertex-array (desktop-vertex-array desktop))
-      ;; A vertex is five floats, x y z u v, of four octets each, and a colour beside them.
-      (destructuring-bind (floats colors indices) (desktop-buffers desktop)
-        (gl-bind-buffer +gl-array-buffer+ floats)
-        (gl-enable-vertex-attrib-array 0)
-        (gl-vertex-attrib-pointer 0 3 +gl-float+ 0 20 (cffi:make-pointer 0))
-        (gl-enable-vertex-attrib-array 1)
-        (gl-vertex-attrib-pointer 1 2 +gl-float+ 0 20 (cffi:make-pointer 12))
-        (gl-bind-buffer +gl-array-buffer+ colors)
-        (gl-enable-vertex-attrib-array 2)
-        (gl-vertex-attrib-i-pointer 2 1 +gl-unsigned-int+ 0 (cffi:make-pointer 0))
-        (gl-bind-buffer +gl-element-array-buffer+ indices))
-      (gl-pixel-store-i +gl-unpack-alignment+ 4)
-      (gl-depth-func +gl-lequal+)
+      (prepare-card desktop)
       (show-native-window desktop)
       desktop)))
 
 ;;; Images on the graphics card.
 
 (defstruct texture
-  "The copy of an image on the graphics card of DESKTOP."
-  (name 0) (desktop nil) (version -1 :type fixnum)
+  "The copy of an image on a graphics card. GARBAGE is the box of the desktop, which also tells one card from another."
+  (name 0) (garbage nil) (version -1 :type fixnum)
   (framebuffer nil) (depth nil))        ; when it is drawn on
 
 (defun free-texture (texture)
@@ -270,8 +283,8 @@ void main() { result = effect(tint, raclette_image, place, where); }
 (defun image-on-card (desktop image)
   "The texture of IMAGE in DESKTOP, made or brought up to date first if need be."
   (let ((texture (image-texture image)))
-    (unless (and texture (eq desktop (texture-desktop texture)))
-      (setf texture (make-texture :name (gl-name #'gl-gen-textures) :desktop desktop)
+    (unless (and texture (eq (desktop-garbage desktop) (texture-garbage texture)))
+      (setf texture (make-texture :name (gl-name #'gl-gen-textures) :garbage (desktop-garbage desktop))
             (image-texture image) texture)
       ;; The finalizer runs in any thread, so it only puts the texture where
       ;; the window's thread will find it. It must not refer to IMAGE.
@@ -333,19 +346,21 @@ void main() { result = effect(tint, raclette_image, place, where); }
          (pixel-width (if canvas (image-width canvas) (desktop-pixel-width desktop)))
          (pixel-height (if canvas (image-height canvas) (desktop-pixel-height desktop)))
          (width (if canvas pixel-width width)) (height (if canvas pixel-height height))
-         (density (if canvas 1.0 density)))
+         (density (if canvas 1.0 density))
+         (left (if canvas 0 (desktop-left desktop))) (bottom (if canvas 0 (desktop-bottom desktop))))
     (gl-bind-framebuffer +gl-framebuffer+ (framebuffer desktop canvas))
-    (gl-viewport 0 0 pixel-width pixel-height)
+    (gl-viewport left bottom pixel-width pixel-height)
     (cond ((state-clip state)
            (destructuring-bind (x0 y0 x1 y1)
                (loop for x in (state-clip state) for limit in (list pixel-width pixel-height pixel-width pixel-height)
                      collect (clamp (round (* density x)) 0 limit))
              (gl-enable +gl-scissor-test+)
              ;; A canvas is kept with its top row first, as images are.
-             (gl-scissor x0 (if canvas y0 (- pixel-height y1)) (- x1 x0) (- y1 y0))))
+             (gl-scissor (+ left x0) (+ bottom (if canvas y0 (- pixel-height y1))) (- x1 x0) (- y1 y0))))
           (t (gl-disable +gl-scissor-test+)))
     (cond ((state-clear state)
            (let ((color (state-clear state)))
+             (unless canvas (setf (desktop-ground desktop) color))
              (gl-clear-color (/ (red color) 255.0) (/ (green color) 255.0) (/ (blue color) 255.0) (/ (alpha color) 255.0))
              (gl-clear (logior +gl-color-buffer-bit+ +gl-depth-buffer-bit+))))
           ((plusp (command-count command))
@@ -392,7 +407,7 @@ void main() { result = effect(tint, raclette_image, place, where); }
            (image (make-image width height)))
       (gl-bind-framebuffer +gl-framebuffer+ (framebuffer desktop canvas))
       (cffi:with-pointer-to-vector-data (pixels (image-pixels image))
-        (gl-read-pixels 0 0 width height +gl-rgba+ +gl-unsigned-int-8-8-8-8+ pixels))
+        (gl-read-pixels (if canvas 0 (desktop-left desktop)) (if canvas 0 (desktop-bottom desktop)) width height +gl-rgba+ +gl-unsigned-int-8-8-8-8+ pixels))
       (if canvas
           image
           ;; A window has its bottom row first, and need not be opaque.

@@ -12,11 +12,12 @@
 
 (defun frame ()
   (rl:clear rl:+ray-white+)
-  (let ((message "Congratulations! You opened a window."))
+  (let* ((message "Congratulations! You opened a window.")
+         (size (min 28 (/ (rl:window-width) 20)))) ; smaller on a telephone
     (rl:draw-text message
-                  (/ (- (rl:window-width) (rl:text-width message :size 28)) 2)
+                  (/ (- (rl:window-width) (rl:text-width message :size size)) 2)
                   (- (/ (rl:window-height) 2) 20)
-                  rl:+dark-gray+ :size 28))
+                  rl:+dark-gray+ :size size))
   (rl:draw-text (format nil "~D frames a second" (rl:fps)) 12 10 rl:+gray+ :size 16))
 
 (defun main ()

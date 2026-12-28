@@ -65,6 +65,8 @@ a popup or a tooltip."
   (hot nil) (hot-before nil)            ; the widget under the mouse
   (hot-count 0 :type fixnum)            ; how many widgets had the id in HOT this frame
   (active nil) (active-seen nil)        ; the widget that holds the mouse
+  (active-pull nil)                     ; which way it can be pulled: see INTERACT
+  (panning nil)                         ; the pane that a finger scrolls
   (grab-x 0.0 :type single-float) (grab-y 0.0 :type single-float) ; where in it, or its value then
   (grabbed nil)
   (keyboard nil) (keyboard-seen nil)    ; the widget that has the keyboard
@@ -350,12 +352,14 @@ in between."
                    :line *line*)
         (ui-stops *ui*)))
 
-(defun interact (id x y width height &key (tab t) (button :left) keys kind)
+(defun interact (id x y width height &key (tab t) (button :left) keys kind pull)
   "Let the mouse and keyboard work on the widget ID in the rectangle. Returns
 true, as values, if it was clicked, is under the mouse, and is held down. Unless
-TAB is nil, the keyboard can come to it; KEYS and KIND are as in STOP."
+TAB is nil, the keyboard can come to it; KEYS and KIND are as in STOP. A finger that
+moves scrolls the pane, and lets go of the widget, unless PULL says that the widget is
+pulled that way: :X, or T for any, or :HELD for any after it has rested a moment."
   (let* ((ui *ui*) (clicked nil) (hovered nil))
-    (when (eql id (ui-active ui)) (setf (ui-active-seen ui) t))
+    (when (eql id (ui-active ui)) (setf (ui-active-seen ui) t (ui-active-pull ui) pull))
     (when (eql id (ui-keyboard ui)) (setf (ui-keyboard-seen ui) t))
     (setf (ui-item-id ui) id
           (ui-item-hovered ui) (mouse-over-p x y width height))
@@ -370,6 +374,7 @@ TAB is nil, the keyboard can come to it; KEYS and KIND are as in STOP."
         (unless (ui-hot ui) (setf (ui-hot ui) id (ui-hot-count ui) 1))
         (when (and (rl:mouse-pressed-p button) (null (ui-active ui)))
           (activate id)
+          (setf (ui-active-pull ui) pull)
           (unless (eql id (ui-keyboard ui)) (activate-keyboard nil))))
       (when (and (eql id (ui-active ui)) (rl:mouse-released-p button))
         ;; To carry something from here and let it go is not a click.
@@ -411,9 +416,25 @@ TAB is nil, the keyboard can come to it; KEYS and KIND are as in STOP."
 (defun item-hovered-p (&key (after 0))
   "True if the mouse is over the last widget, and has been for AFTER seconds."
   (and (ui-item-hovered *ui*) (>= (ui-hover-time *ui*) after)))
+(defconstant +long-press+ 0.5 "For how many seconds a finger rests before it is the right button.")
+
+(defconstant +pick-up+ 0.25
+  "For how many seconds a finger rests on something before it can be dragged: one that moves at once scrolls.")
+
+(defun long-press-p ()
+  "True in the frame in which a finger has rested so long that it is meant as the right button."
+  (let ((held (finger-held)))
+    (and held (rl:mouse-down-p) (not (nth-value 2 (finger-pan)))
+         (<= +long-press+ held) (< (- held (rl:frame-time)) +long-press+))))
+
 (defun item-clicked-p (&optional (button :left))
-  "True in the frame in which BUTTON goes down over the last widget."
-  (and (ui-item-hovered *ui*) (rl:mouse-pressed-p button)))
+  "True in the frame in which BUTTON goes down over the last widget. A finger that rests
+there for half a second is the right button."
+  (and (ui-item-hovered *ui*)
+       (or (rl:mouse-pressed-p button)
+           (and (eq button :right) (long-press-p)
+                ;; It is not to be a click as well when it is lifted.
+                (progn (setf (ui-active *ui*) nil) t)))))
 (defun item-active-p ()
   "True while the last widget is held by the mouse or has the keyboard."
   (let ((id (ui-item-id *ui*)))

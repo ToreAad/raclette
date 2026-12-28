@@ -336,6 +336,9 @@ none larger than it may be."
 
 ;;; The mouse, by where boxes were in the last frame.
 
+(defvar *pulled* nil "The memory of the box that a finger scrolls, or nil.")
+(keep-by-window '*pulled* (constantly nil))
+
 (defun over-p (memory)
   (let ((x (rl:mouse-x)) (y (rl:mouse-y)))
     (and (>= (memory-frame memory) (1- (rl:frame-count)))
@@ -352,8 +355,12 @@ floats in between. It works in the options of the box too:
     (and memory (>= (memory-z memory) *top*) (over-p memory))))
 
 (defun clicked-p (&optional id (button :left))
-  "True in the frame in which BUTTON goes down over the box: see HOVERED-P."
-  (and (rl:mouse-pressed-p button) (hovered-p id)))
+  "True in the frame in which BUTTON goes down over the box: see HOVERED-P. For a finger it is when it is lifted
+again, unless it scrolled."
+  (and (hovered-p id)
+       (if (and (eq button :left) (eq (rl:pointer-kind) :touch))
+           (and (rl:mouse-released-p) (null *pulled*))
+           (rl:mouse-pressed-p button))))
 
 (defun box-rectangle (id)
   "Where the box ID was in the last frame: x, y, width and height, as values, or nil."
@@ -387,9 +394,21 @@ floats in between. It works in the options of the box too:
       (mapc #'visit items))
     best))
 
+(defun pull-box (memory)
+  "Let a finger scroll the box of MEMORY, which it is over, and then that box until it is lifted and all is still."
+  (multiple-value-bind (dx dy down begun) (finger-pan)
+    (cond (begun (setf *pulled* memory))
+          ((or (rl:mouse-pressed-p) (and (not down) (= 0 dx dy))) (setf *pulled* nil)))
+    (let ((memory *pulled*))
+      (when memory
+        (setf (memory-goal-y memory) nil
+              (memory-scroll-y memory) (rl:clamp (- (memory-scroll-y memory) dy) 0.0 (memory-limit-y memory))
+              (memory-scroll-x memory) (rl:clamp (- (memory-scroll-x memory) dx) 0.0 (memory-limit-x memory)))))))
+
 (defun scroll-boxes (items)
   "Let the wheel scroll, and move the boxes that are on their way."
   (let ((memory (scrolled-memory items)))
+    (pull-box memory)
     (multiple-value-bind (up right) (rl:mouse-wheel)
       (when (and memory (not (= 0 up right)))
         (cond ((plusp (memory-limit-y memory))

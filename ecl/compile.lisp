@@ -1,14 +1,31 @@
-;;;; Compile raclette, and programs that use it, to WebAssembly with the ECL of
-;;;; this machine, for nix/web.nix to link into a page.
+;;;; Compile raclette, and programs that use it, to WebAssembly or for Android with the ECL
+;;;; of this machine, for nix/web.nix or nix/android.nix to link.
 ;;;;
-;;;;   ecl --norc --load web/compile.lisp -- TARGET-INFO OUT-DIRECTORY ASD SYSTEM [ASD SYSTEM]...
+;;;;   ecl --norc --load ecl/compile.lisp -- PLACE TARGET-INFO OUT-DIRECTORY ASD SYSTEM [ASD SYSTEM]...
 ;;;;
-;;;; TARGET-INFO is target-info.lsp of ECL for the web (nix/ecl-wasm.nix). The
-;;;; files of each SYSTEM are found in its ASD file, compiled to objects, and
-;;;; loaded here as well, so that later files see their macros. The result is
-;;;; OUT-DIRECTORY/libraclette-web.a, with the function init_raclette_web.
+;;;; PLACE is web or android, and TARGET-INFO is target-info.lsp of ECL for it
+;;;; (nix/ecl-wasm.nix, nix/ecl-android.nix). The files of each SYSTEM are found in its ASD
+;;;; file, compiled to objects, and loaded here as well, so that later files see their
+;;;; macros. The result is OUT-DIRECTORY/libraclette-lisp.a, with the function
+;;;; init_raclette_lisp.
 
 (require :cmp)
+
+(defvar *place* (second (member "--" ext:*command-args* :test #'string=)))
+
+;; What a macro expands to depends on it, and macros are expanded here.
+(when (string= *place* "android") (pushnew :android *features*))
+
+(defun files-instead (name)
+  "What takes the place of the file NAME of raclette: a list of files, or T for itself."
+  (if (string= *place* "android")
+      (cond ((equal name "foreign") '("ecl/foreign"))
+            ((equal name "own-loop") '("src/own-loop" "android/program"))
+            (t t))
+      (cond ((equal name "foreign") '("ecl/foreign"))
+            ((equal name "sdl") '("web/window"))
+            ((equal name "own-loop") '()) ; a page has a loop already
+            (t t))))
 
 (ext:package-lock "FFI" nil)
 (defun load-here (source)
@@ -22,13 +39,13 @@
               do (if function (setf (macro-function name) function) (fmakunbound name)))))))
 
 (defun files (component directory)
-  "The source files of COMPONENT, a component of a system, with web/window.lisp in the place of sdl.lisp."
+  "The source files of COMPONENT, a component of a system."
   (destructuring-bind (kind name &key pathname components ((:if-feature feature) nil conditional) &allow-other-keys)
       component
     (cond ((and conditional (not (member feature *features*))) '())
-          ((equal name "own-loop") '())  ; a page has a loop already
           ((eq kind :file)
-           (list (if (equal name "sdl") "web/window" (concatenate 'string directory name))))
+           (let ((files (if (equal directory "src/") (files-instead name) t)))
+             (if (eq files t) (list (concatenate 'string directory name)) files)))
           (t (let ((directory (concatenate 'string directory (or pathname (format nil "~A/" name)))))
                (loop for component in components append (files component directory)))))))
 
@@ -51,7 +68,7 @@ raclette itself is compiled apart."
                                             directory))
                        :test #'equal :from-end t)))
 
-(destructuring-bind (target-info out &rest systems) (rest (member "--" ext:*command-args* :test #'string=))
+(destructuring-bind (target-info out &rest systems) (cddr (member "--" ext:*command-args* :test #'string=))
   (let ((target (c:read-target-info target-info)) (objects '()))
     (flet ((build (file safety)
              (proclaim `(optimize (speed 2) (debug 0) (safety ,safety)))
@@ -62,7 +79,7 @@ raclette itself is compiled apart."
                  (error "~A could not be compiled." source))
                (push object objects)
                (load-here source))))
-      (build "web/shims" 1)
+      (build "ecl/shims" 1)
       (loop for (asd system) on systems by #'cddr
             ;; ECL believes a declaration only without safety: else it asks of each
             ;; vector it is given whether it has the type declared, and that is most
@@ -72,6 +89,6 @@ raclette itself is compiled apart."
                                               (namestring (make-pathname :name nil :type nil :defaults asd))))
                  (build file (if (equal system "raclette") 0 1)))))
     (with-compilation-unit (:target target)
-      (c:build-static-library (format nil "~A/raclette-web" out)
-                              :lisp-files (reverse objects) :init-name "init_raclette_web"))))
+      (c:build-static-library (format nil "~A/raclette-lisp" out)
+                              :lisp-files (reverse objects) :init-name "init_raclette_lisp"))))
 (ext:quit 0)

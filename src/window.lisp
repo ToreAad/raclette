@@ -12,7 +12,8 @@
 (defgeneric backend-read (backend canvas)
   (:documentation "An image of what is on CANVAS, or if nil, in the window."))
 (defgeneric backend-set (backend what value)
-  (:documentation "Change WHAT: :TITLE, :CURSOR, :FULLSCREEN, :CLIPBOARD or :MOUSE-CAPTURED."))
+  (:documentation "Change WHAT: :TITLE, :CURSOR, :FULLSCREEN, :CLIPBOARD, :MOUSE-CAPTURED, or :TEXT, as
+EXPECT-TEXT has it."))
 (defgeneric backend-clipboard (backend)
   (:documentation "The text on the clipboard."))
 (defgeneric backend-sound-queued (backend)
@@ -43,6 +44,8 @@ and returns at once.")
   (kept '() :type list)                 ; its values of the variables in *KEPT*
   (closing nil) (focused t)
   (cursor :default) (next-cursor :default)
+  (text nil) (next-text nil)            ; where text is typed: see EXPECT-TEXT
+  (back nil)                            ; EXPECT-BACK was called in this frame, or the last
   (fullscreen nil) (mouse-captured nil)
   (frames 0 :type fixnum)
   (time 0d0 :type double-float)         ; seconds since it opened
@@ -103,6 +106,20 @@ MOUSE-DY go on without end, as for looking around in a game. Setf-able."
 :POINTER :MOVE :NOT-ALLOWED :RESIZE-X :RESIZE-Y :RESIZE-NWSE :RESIZE-NESW or :NONE.
 In a window from OPEN-WINDOW, it stays so until this is called again."
   (setf (win-next-cursor window) cursor))
+
+(defun expect-text (x y width height &optional (kind :text))
+  "Say that in this frame text can be typed, and shown in the rectangle. On a telephone the keyboard is on the
+screen as long as this is called in each frame, and what is in the rectangle is kept in view above it; a desktop
+has a keyboard already. KIND is :TEXT, :LINES for more than one line, :NUMBER or :PASSWORD. The fields of raclette.ui
+do this themselves."
+  (setf (win-next-text (the-window)) (list (round x) (round y) (round width) (round height) kind))
+  nil)
+
+(defun expect-back ()
+  "Say that Escape has something to do in this frame, such as to close a menu. The back button of a telephone is
+then Escape in the next frame. Otherwise it closes the window. raclette.ui does this itself."
+  (setf (win-back (the-window)) t)
+  nil)
 
 (defun clipboard (&optional (window (the-window)))
   "The text on the clipboard. Setf-able."
@@ -214,6 +231,10 @@ frames. Use it from a REPL to change what the frames also change."
   (dolist (event events)
     (case (first event)
       (:close (setf (win-closing window) t))
+      (:back (cond ((win-back window)
+                    (apply-event (win-input window) '(:key-down :escape))
+                    (apply-event (win-input window) '(:key-up :escape)))
+                   (t (setf (win-closing window) t))))
       (:resize (destructuring-bind (width height density) (rest event)
                  (setf (win-width window) width (win-height window) height
                        (win-density window) (f32 density))))
@@ -248,12 +269,15 @@ Begin with CLEAR: what was there before may be gone, or not."
   (unless (eq (win-cursor window) (win-next-cursor window))
     (backend-set (win-backend window) :cursor (win-next-cursor window))
     (setf (win-cursor window) (win-next-cursor window)))
+  (unless (equal (win-text window) (win-next-text window))
+    (backend-set (win-backend window) :text (win-next-text window))
+    (setf (win-text window) (win-next-text window)))
   (backend-draw (win-backend window) (win-draw-list window) (win-width window) (win-height window)))
 
 (defun draw-frame (window function)
   "Call FUNCTION and draw what it asks for."
   (begin-drawing window)
-  (setf (win-next-cursor window) :default (win-unchanged window) nil)
+  (setf (win-next-cursor window) :default (win-next-text window) nil (win-back window) nil (win-unchanged window) nil)
   (funcall function)
   (unless (win-unchanged window) (finish-drawing window)))
 
@@ -291,6 +315,7 @@ RETRY-FRAME, SKIP-FRAME and CLOSE-WINDOW."
         (*atlas* (win-atlas window)))
     (flet ((draw ()
              (take-events window events)
+             (follow-finger (win-input window) (f32 dt))
              (setf (win-dt window) (f32 dt)
                    (aref (win-dts window) (mod (win-frames window) 60)) (f32 dt))
              (incf (win-time window) dt)
@@ -326,8 +351,9 @@ true until the window closes. FPS and IDLE are as for RUN."
                  (events (new-events window (if quiet 0.1 0.0))))
             (when events (setf settling 3))
             (when (or (not quiet) events (plusp (win-wanted window)) *jobs*)
-              (let* ((time (now)) (dt (- time (shiftf (win-stepped window) time))))
-                (step-window window function events (if quiet (/ 60d0) dt)))
+              ;; While another program had the screen, no time went by for this one.
+              (let* ((time (now)) (dt (- time (shiftf (win-stepped window) time))) (away (find :foreground events :key #'first)))
+                (step-window window function events (if (or quiet away) (/ 60d0) dt)))
               (decf settling)
               (when (plusp (win-wanted window)) (decf (win-wanted window)))))))
       (not (win-closing window)))))

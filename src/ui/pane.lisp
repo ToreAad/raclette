@@ -90,7 +90,7 @@ at the bottom."
              (x (+ (pane-inner-x pane) (pane-inner-width pane))) (y (pane-inner-y pane)) (height (pane-inner-height pane))
              (thumb (max 24.0 (* height (/ height (pane-content-height pane))))) (track (- height thumb))
              (thumb-y (+ y (* track (/ (pane-scroll-y pane) limit)))))
-        (multiple-value-bind (clicked hovered held) (interact id x y size height :tab nil)
+        (multiple-value-bind (clicked hovered held) (interact id x y size height :tab nil :pull t)
           (declare (ignore clicked))
           (when held
             (unless (ui-grabbed *ui*)
@@ -271,7 +271,7 @@ known, and it is laid out without being shown."
                  (:left ,(- x reach) ,y ,(* 2 reach) ,height :resize-x)
                  (:bottom ,x ,(- (+ y height) reach) ,width ,(* 2 reach) :resize-y))
           do (let ((id (make-id edge (pane-id pane))))
-               (multiple-value-bind (clicked hovered held) (interact id ex ey ew eh :tab nil)
+               (multiple-value-bind (clicked hovered held) (interact id ex ey ew eh :tab nil :pull t)
                  (declare (ignore clicked))
                  (when (or hovered held) (rl:set-cursor cursor))
                  (when held
@@ -304,7 +304,7 @@ known, and it is laid out without being shown."
     (put-text (fit-text (pane-title pane) (- width (* 2 button) 20)) (+ x button 10) (+ y (/ (- height (text-height)) 2))
               (ink (if focused :text :text-dim)))
     (let ((id (make-id :title)))
-      (multiple-value-bind (clicked hovered held) (interact id x y width height :tab nil)
+      (multiple-value-bind (clicked hovered held) (interact id x y width height :tab nil :pull t)
         (declare (ignore clicked))
         (when (and hovered (rl:double-clicked-p)) (collapse-pane pane))
         (when (and held (not fixed)
@@ -359,10 +359,17 @@ known, and it is laid out without being shown."
                  (pane-height pane) (if height (f32 height) (+ bar (pane-height pane)))))
           (t (setf (pane-hidden pane) nil)))
     (when (eq pane (ui-moving ui)) (move-with-mouse pane))
-    ;; Some of the title stays where the mouse can reach it.
-    (unless fixed
-      (setf (pane-x pane) (rl:clamp (pane-x pane) (- 60.0 (pane-width pane)) (- (f32 (rl:window-width)) 40.0))
-            (pane-y pane) (max (f32 (ui-work-y ui)) (min (pane-y pane) (- (f32 (rl:window-height)) 24.0)))))
+    ;; Some of the title stays where the mouse can reach it, or on a small screen, all of the window.
+    (cond
+      (fixed)
+      ((style :keep-inside)
+       (let ((left (f32 (ui-work-x ui))) (top (f32 (ui-work-y ui))) (room-x (f32 (ui-work-width ui))) (room-y (f32 (ui-work-height ui))))
+         (setf (pane-width pane) (min (pane-width pane) room-x)
+               (pane-height pane) (min (pane-height pane) room-y)
+               (pane-x pane) (rl:clamp (pane-x pane) left (- (+ left room-x) (pane-width pane)))
+               (pane-y pane) (rl:clamp (pane-y pane) top (- (+ top room-y) (pane-height pane))))))
+      (t (setf (pane-x pane) (rl:clamp (pane-x pane) (- 60.0 (pane-width pane)) (- (f32 (rl:window-width)) 40.0))
+            (pane-y pane) (max (f32 (ui-work-y ui)) (min (pane-y pane) (- (f32 (rl:window-height)) 24.0))))))
     (setf (pane-x pane) (fround (pane-x pane)) (pane-y pane) (fround (pane-y pane)))
     (call-with-root
      (lambda ()
@@ -574,6 +581,9 @@ and tooltips."
                            (subseq (ui-popups ui) 0 lost)))
     (when (and (ui-moving ui) (not (rl:mouse-down-p)) (not (rl:mouse-released-p))) (setf (ui-moving ui) nil))
     (setf (ui-hovered ui) (find-hovered-pane))
+    (scroll-with-finger)
+    ;; Whoever puts the keyboard on the screen away is done with the field.
+    (when (keyboard-hidden-p) (activate-keyboard nil))
     ;; Escape first calls off what is dragged, then leaves a field of text, then closes a popup.
     (when (and (not (forget-cargo)) (rl:key-pressed-p :escape) (ui-popups ui)
                (or (null (ui-keyboard ui)) (and (keyboard-used-p) (not (editing-p))))
@@ -591,26 +601,59 @@ and tooltips."
           (raise pane))
         (unless pane (setf (ui-focused ui) nil (ui-keyboard ui) nil))))))
 
-(defun scroll-with-wheel ()
-  "Turn the wheel of the mouse into scrolling of the innermost pane under it that
-can scroll."
-  (let ((ui *ui*) (turned (rl:mouse-wheel)) (best nil))
-    (unless (or (zerop turned) (null (ui-hovered ui)) (ui-wheel-taken ui))
+(defun pane-to-scroll (frame)
+  "The innermost pane under the mouse that can scroll, of those there were in FRAME."
+  (let ((ui *ui*) (best nil))
+    (when (ui-hovered ui)
       (loop for pane being the hash-values of (ui-panes ui)
-            when (and (= (pane-frame pane) (ui-frame ui)) (eq (pane-root pane) (ui-hovered ui))
+            when (and (= (pane-frame pane) frame) (eq (pane-root pane) (ui-hovered ui))
                       (plusp (scroll-limit pane))
                       (rl:point-in-rectangle-p (rl:mouse-x) (rl:mouse-y) (pane-x pane) (pane-y pane)
                                                (pane-width pane) (pane-height pane))
                       (or (null best) (< (* (pane-width pane) (pane-height pane)) (* (pane-width best) (pane-height best)))))
-              do (setf best pane))
-      (when best
-        (setf (pane-stick best) nil
-              (pane-scroll-goal best)
-              (rl:clamp (- (or (pane-scroll-goal best) (pane-scroll-y best)) (* turned +wheel-step+)) 0.0 (scroll-limit best)))
-        (rl:request-frame 2)))))
+              do (setf best pane)))
+    best))
+
+(defun scroll-with-wheel ()
+  "Turn the wheel of the mouse into scrolling of the innermost pane under it that
+can scroll."
+  (let* ((ui *ui*) (turned (rl:mouse-wheel))
+         (pane (unless (or (zerop turned) (ui-wheel-taken ui)) (pane-to-scroll (ui-frame ui)))))
+    (when pane
+      (setf (pane-stick pane) nil
+            (pane-scroll-goal pane)
+            (rl:clamp (- (or (pane-scroll-goal pane) (pane-scroll-y pane)) (* turned +wheel-step+)) 0.0 (scroll-limit pane)))
+      (rl:request-frame 2))))
+
+(defun pulled-p (axis)
+  "True if the widget that is held is one that is pulled along AXIS, :X or :Y."
+  (and (ui-active *ui*)
+       (case (ui-active-pull *ui*)
+         ((t) t)
+         (:held (>= (or (finger-held) 0) +pick-up+))
+         (t (eq axis (ui-active-pull *ui*))))))
+
+(defun scroll-with-finger ()
+  "Let a finger pull the pane it is on, unless it is pulling a widget. This is before the widgets
+of the frame, so that the one it came down on is let go of, and not clicked."
+  (let ((ui *ui*))
+    (when (rl:mouse-pressed-p) (setf (ui-panning ui) nil))
+    (multiple-value-bind (dx dy down begun) (finger-pan)
+      (when (and begun (null (ui-moving ui)) (null (ui-cargo ui)) (not (pulled-p begun)))
+        (let ((pane (pane-to-scroll (1- (ui-frame ui)))))
+          (when pane (setf (ui-panning ui) pane (ui-active ui) nil))))
+      (let ((pane (ui-panning ui)))
+        (cond ((null pane))
+              ((and (not down) (= 0 dx dy)) (setf (ui-panning ui) nil))
+              ;; The pane keeps within its limits by itself.
+              (t (setf (pane-scroll-goal pane) nil
+                       (pane-stick pane) nil)
+                 (decf (pane-scroll-y pane) dy)
+                 (decf (pane-scroll-x pane) dx)))))))
 
 (defun end-ui (target)
   (let ((ui *ui*))
+    (when (or (ui-cargo ui) (and (ui-popups ui) (not (popup-modal (car (last (ui-popups ui))))))) (rl:expect-back))
     (scroll-with-wheel)
     (move-keyboard)
     (finish-moving)

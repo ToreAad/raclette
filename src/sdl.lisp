@@ -1,22 +1,11 @@
 (in-package #:raclette)
 
-;;; SDL3: the window, input, the clipboard and sound on Linux, macOS and
-;;; Windows. This and the OpenGL functions in gl.lisp, which draws in the
-;;; window, are all the foreign code there is. The library is opened when the
-;;; first window is, not when raclette is loaded, and its functions are looked
-;;; up by name, so nothing here can keep raclette from loading, or an executable
-;;; from starting. No function here takes or returns a structure, and none calls
-;;; back into Lisp.
+;;; SDL3: the window, input, the clipboard and sound on Linux, macOS, Windows and
+;;; Android. This and the OpenGL functions in gl.lisp, which draws in the
+;;; window, are all the foreign code there is; foreign.lisp says how it is called.
+;;; No function here takes or returns a structure, and none calls back into Lisp.
 
-(define-condition no-sdl (error)
-  ((names :initarg :names :reader no-sdl-names))
-  (:documentation "The SDL3 library was not found.")
-  (:report (lambda (condition stream)
-             (format stream "The SDL3 library was not found. Looked for:~{~%  ~A~}~%~
-Install SDL3 (the package is called libsdl3-0, SDL3 or sdl3), or put the path of ~
-the library in the environment variable RACLETTE_SDL3. Drawing on images with ~
-WITH-IMAGE works without it."
-                     (no-sdl-names condition)))))
+#+android (ffi:clines "#include \"android/raclette.h\"")
 
 (define-condition no-opengl (error)
   ((reason :initarg :reason :reader no-opengl-reason))
@@ -24,67 +13,8 @@ WITH-IMAGE works without it."
   (:report (lambda (condition stream)
              (format stream "No window with OpenGL 3.3 could be opened: ~A" (no-opengl-reason condition)))))
 
-(defvar *sdl* nil "The SDL library while it is open.")
-
-(defun sdl-names ()
-  "Where SDL may be, the likeliest first."
-  (let* ((names #+darwin '("libSDL3.0.dylib" "libSDL3.dylib") #+windows '("SDL3.dll")
-                #-(or darwin windows) '("libSDL3.so.0" "libSDL3.so"))
-         (chosen (uiop:getenvp "RACLETTE_SDL3")) (program (first (uiop:raw-command-line-arguments)))
-         (here (and program (uiop:pathname-directory-pathname (merge-pathnames program (uiop:getcwd))))))
-    (append (when chosen (list chosen))
-            ;; Beside the program, for one that is given to others.
-            (loop for name in names
-                  for path = (and here (probe-file (merge-pathnames name here)))
-                  when path collect (uiop:native-namestring path))
-            names
-            #+darwin '("/opt/homebrew/lib/libSDL3.0.dylib" "/usr/local/lib/libSDL3.0.dylib"))))
-
-(defun open-sdl ()
-  (unless *sdl*
-    (let ((names (sdl-names)))
-      (setf *sdl* (or (loop for name in names
-                              thereis (ignore-errors (cffi:load-foreign-library name)))
-                      (error 'no-sdl :names names))))))
-
-;;; Foreign functions. Each remembers its address once it is found.
-
-(defstruct (entry (:constructor %make-entry (name finder)))
-  (name "" :type string)
-  (finder nil :type symbol)
-  (address nil))
-
-(defvar *entries* '())
-
-(defun make-entry (name finder)
-  (let ((entry (%make-entry name finder)))
-    (push entry *entries*)
-    entry))
-
-(defun forget-entries ()
-  "Forget the addresses, which hold only while the library is open."
-  (dolist (entry *entries*) (setf (entry-address entry) nil)))
-
-(defun find-entry (entry)
-  (let ((address (funcall (entry-finder entry) (entry-name entry))))
-    (when (or (null address) (cffi:null-pointer-p address))
-      (error "The function ~A was not found." (entry-name entry)))
-    (setf (entry-address entry) address)))
-
-(defmacro define-foreign ((name foreign-name finder) result &rest arguments)
-  "Define NAME to call the C function FOREIGN-NAME, whose address FINDER finds."
-  `(defun ,name ,(mapcar #'first arguments)
-     (let ((entry (load-time-value (make-entry ,foreign-name ',finder))))
-       (cffi:foreign-funcall-pointer (or (entry-address entry) (find-entry entry)) ()
-                                     ,@(loop for (name type) in arguments append (list type name))
-                                     ,result))))
-
-(defun find-sdl-function (name)
-  (cffi:foreign-symbol-pointer name))
-
-(defun find-gl-function (name) (sdl-gl-get-proc-address name))
-
-(defvar *glsl-version* "#version 330 core" "How a shader for this OpenGL begins.")
+(defvar *glsl-version* #-android "#version 330 core" #+android "#version 300 es
+precision highp float; precision highp int;" "How a shader for this OpenGL begins.")
 
 (defmacro define-sdl (&body functions)
   `(progn
@@ -117,7 +47,14 @@ WITH-IMAGE works without it."
   (sdl-set-window-fullscreen "SDL_SetWindowFullscreen" :uint32 (window :pointer) (fullscreen :int))
   (sdl-set-window-relative-mouse-mode "SDL_SetWindowRelativeMouseMode" :uint32 (window :pointer) (on :int))
   (sdl-capture-mouse "SDL_CaptureMouse" :uint32 (on :int))
+  (sdl-set-hint "SDL_SetHint" :uint32 (name :string) (value :string))
+  (sdl-get-window-safe-area "SDL_GetWindowSafeArea" :uint32 (window :pointer) (rectangle :pointer))
   (sdl-start-text-input "SDL_StartTextInput" :uint32 (window :pointer))
+  (sdl-start-text-input-with-properties "SDL_StartTextInputWithProperties" :uint32 (window :pointer) (properties :uint32))
+  (sdl-stop-text-input "SDL_StopTextInput" :uint32 (window :pointer))
+  (sdl-set-text-input-area "SDL_SetTextInputArea" :uint32 (window :pointer) (rectangle :pointer) (cursor :int))
+  (sdl-create-properties "SDL_CreateProperties" :uint32)
+  (sdl-set-number-property "SDL_SetNumberProperty" :uint32 (properties :uint32) (name :string) (value :int))
   (sdl-poll-event "SDL_PollEvent" :uint32 (event :pointer))
   (sdl-wait-event-timeout "SDL_WaitEventTimeout" :uint32 (event :pointer) (milliseconds :int32))
   (sdl-create-system-cursor "SDL_CreateSystemCursor" :pointer (cursor :int))
@@ -131,6 +68,7 @@ WITH-IMAGE works without it."
   (sdl-open-audio-device-stream "SDL_OpenAudioDeviceStream" :pointer
                                 (device :uint32) (spec :pointer) (callback :pointer) (data :pointer))
   (sdl-resume-audio-stream-device "SDL_ResumeAudioStreamDevice" :uint32 (stream :pointer))
+  (sdl-pause-audio-stream-device "SDL_PauseAudioStreamDevice" :uint32 (stream :pointer))
   (sdl-put-audio-stream-data "SDL_PutAudioStreamData" :uint32 (stream :pointer) (data :pointer) (size :int))
   (sdl-get-audio-stream-queued "SDL_GetAudioStreamQueued" :int (stream :pointer))
   (sdl-destroy-audio-stream "SDL_DestroyAudioStream" :void (stream :pointer)))
@@ -152,17 +90,13 @@ WITH-IMAGE works without it."
   +sdl-gl-context-minor-version+ 18
   +sdl-gl-context-profile-mask+ 20
   +sdl-gl-context-profile-core+ 1
+  +sdl-gl-context-profile-es+ 4
+  +sdl-scancode-ac-back+ 282
   +sdl-audio-f32+ #+big-endian #x9120 #-big-endian #x8120 ; 32-bit floats in the order of the machine
   +sdl-audio-device-default-playback+ #xFFFFFFFF)
 
 (declaim (inline truep))
 (defun truep (bool) (logtest #xFF bool))
-
-(defmacro with-foreign-floats (() &body body)
-  "Run BODY, which calls C, with floating point as C has it: overflow and
-division by zero are numbers there, not errors."
-  #+sbcl `(sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact) ,@body)
-  #-sbcl `(progn ,@body))
 
 ;;; Keys.
 
@@ -221,19 +155,27 @@ system says so, and else the right Alt."
 (defvar *gamepad-axes* #(:left-x :left-y :right-x :right-y :left-trigger :right-trigger))
 
 (defvar *sdl-events*
-  '((#x100 . :quit) (#x204 . :window-exposed) (#x206 . :window-resized) (#x207 . :window-pixel-size-changed)
+  '((#x100 . :quit) (#x8001 . :entered-background) (#x8002 . :entered-foreground)
+    (#x215 . :window-safe-area-changed) (#x204 . :window-exposed) (#x206 . :window-resized) (#x207 . :window-pixel-size-changed)
     (#x20E . :window-focus-gained) (#x20F . :window-focus-lost) (#x210 . :window-close-requested)
     (#x214 . :window-display-scale-changed) (#x300 . :key-down) (#x301 . :key-up) (#x303 . :text-input)
+    (#x309 . :screen-keyboard-hidden)
     (#x400 . :mouse-motion) (#x401 . :mouse-button-down) (#x402 . :mouse-button-up) (#x403 . :mouse-wheel)
     (#x650 . :gamepad-axis-motion) (#x651 . :gamepad-button-down) (#x652 . :gamepad-button-up)
-    (#x653 . :gamepad-added) (#x654 . :gamepad-removed) (#x1000 . :drop-file) (#x1100 . :audio-device-added))
+    (#x653 . :gamepad-added) (#x654 . :gamepad-removed)
+    (#x700 . :finger-down) (#x701 . :finger-up) (#x702 . :finger-motion) (#x703 . :finger-canceled) (#x711 . :pinch-update)
+    (#x1000 . :drop-file) (#x1100 . :audio-device-added) (#x2001 . :render-device-reset) (#x8000 . :user))
   "The events of SDL_events.h that are read here: their numbers, and their names without SDL_EVENT_.")
 
-(defun read-event (event mouse-scale)
+(defun read-event (event mouse-scale &key (left 0.0) (top 0.0) (width 1.0) (height 1.0))
   "The raclette event for the SDL_Event at EVENT, or nil. MOUSE-SCALE turns SDL's
-coordinates into the window's. The numbers are the places of the fields in the
+coordinates into the window's, which begins at LEFT, TOP; WIDTH and HEIGHT are those of
+the whole screen, for fingers. The numbers are the places of the fields in the
 structures of SDL_events.h, which SDL promises not to move."
-  (flet ((u32 (at) (cffi:mem-ref event :uint32 at))
+  (flet ((finger (kind)
+           (list kind (cffi:mem-ref event :uint64 24)
+                 (- (* width (cffi:mem-ref event :float 32)) left) (- (* height (cffi:mem-ref event :float 36)) top)))
+         (u32 (at) (cffi:mem-ref event :uint32 at))
          (u8 (at) (cffi:mem-ref event :uint8 at))
          (f32 (at) (cffi:mem-ref event :float at))
          (text (at) (cffi:foreign-string-to-lisp (cffi:mem-ref event :pointer at) :encoding :utf-8))
@@ -243,22 +185,36 @@ structures of SDL_events.h, which SDL promises not to move."
       (case kind
         ((:quit :window-close-requested) '(:close))
         ;; The window reads its size anew: see BACKEND-EVENTS.
-        ((:window-resized :window-pixel-size-changed :window-display-scale-changed) '(:resized))
+        ((:window-resized :window-pixel-size-changed :window-display-scale-changed :window-safe-area-changed) '(:resized))
+        (:entered-background '(:background))   ; these two are of android/raclette.c
+        (:entered-foreground '(:foreground))
+        (:render-device-reset '(:card-lost))
+        (:screen-keyboard-hidden '(:keyboard-hidden))
         (:window-exposed '(:exposed))
         (:window-focus-gained '(:focus))
         (:window-focus-lost '(:focus-lost))
         (:key-down (let ((key (key-name (u32 24) (u32 28))))
-                     (when key
-                       (list :key-down key (truep (u8 37)) (key-character (u32 28))
-                             (modifiers (cffi:mem-ref event :uint16 32))))))
+                     (if (= (u32 24) +sdl-scancode-ac-back+)
+                         '(:back)
+                         (when key
+                           (list :key-down key (truep (u8 37)) (key-character (u32 28))
+                                 (modifiers (cffi:mem-ref event :uint16 32)))))))
         (:key-up (let ((key (key-name (u32 24) (u32 28)))) (when key (list :key-up key))))
         (:text-input (list :text (text 24)))
-        (:mouse-motion (list :mouse-move (* mouse-scale (f32 28)) (* mouse-scale (f32 32))
+        (:mouse-motion (list :mouse-move (- (* mouse-scale (f32 28)) left) (- (* mouse-scale (f32 32)) top)
                              (* mouse-scale (f32 36)) (* mouse-scale (f32 40))
                              (pointer (u32 20))))
-        (:mouse-button-down (let ((button (button (u8 24)))) (when button (list :mouse-down button (u8 26) (pointer (u32 20))))))
+        (:mouse-button-down (let ((button (button (u8 24))))
+                              (when button (list :mouse-down button (u8 26) (pointer (u32 20))
+                                                 (- (* mouse-scale (f32 28)) left) (- (* mouse-scale (f32 32)) top)))))
         (:mouse-button-up (let ((button (button (u8 24)))) (when button (list :mouse-up button))))
         (:mouse-wheel (list :wheel (f32 24) (f32 28)))
+        (:finger-down (finger :finger-down))
+        (:finger-motion (finger :finger-move))
+        ((:finger-up :finger-canceled) (list :finger-up (cffi:mem-ref event :uint64 24)))
+        ;; As far as the wheel would have to turn: 1.15 is what a notch of it zooms in many programs.
+        (:pinch-update (list :wheel 0.0 (/ (log (max 0.01 (f32 16))) (log 1.15))))
+        #+android (:user (run-text (cffi:mem-ref event :pointer 24)) nil)
         (:gamepad-axis-motion
          (when (< (u8 20) (length *gamepad-axes*))
            (list :gamepad-axis (u32 16) (aref *gamepad-axes* (u8 20))
@@ -286,6 +242,13 @@ structures of SDL_events.h, which SDL promises not to move."
   (event nil)                           ; memory for one SDL_Event
   (mouse-scale 1.0 :type f32)
   (pixel-width 0 :type fixnum) (pixel-height 0 :type fixnum)
+  ;; Where the window is on a screen it does not fill: see PLACE-ON-SCREEN.
+  (left 0 :type fixnum) (top 0 :type fixnum) (bottom 0 :type fixnum)
+  (screen-width 0 :type fixnum) (screen-height 0 :type fixnum)
+  (wanted nil)                          ; the width and height it is to keep, if it is not resizable
+  (paused nil)                          ; another program has the screen
+  (ground 0) (light :unknown)           ; what the screen was cleared to, and whether Android was told it is light
+  (later '())                           ; events for the next frame
   (sound nil) (opened (now))
   (cursors '())
   ;; What gl.lisp keeps.
@@ -303,14 +266,22 @@ structures of SDL_events.h, which SDL promises not to move."
   (sdl-quit)
   #+(and sbcl unix) (sb-sys:enable-interrupt sb-unix:sigterm #'sb-unix::sigterm-handler))
 
+#+android
+(define-foreign (raclette-watch "raclette_watch" nil) :void)
+
 (defun start-sdl ()
   (open-sdl)
+  ;; Else SDL waits by itself while another program has the screen, and tells only
+  ;; afterwards that it did, when it is too late to save anything.
+  #+android (progn (sdl-set-hint "SDL_ANDROID_BLOCK_ON_PAUSE" "0")
+                   (sdl-set-hint "SDL_ANDROID_TRAP_BACK_BUTTON" "1"))
   #+(and sbcl unix) (sb-sys:enable-interrupt sb-unix:sigterm :default)
   (unless (truep (sdl-init (logior +sdl-init-video+ +sdl-init-gamepad+)))
     (let ((reason (sdl-get-error)))
       ;; Otherwise it keeps what it has read of the environment, and would fail again.
       (quit-sdl)
-      (error "SDL did not start: ~A" reason))))
+      (error "SDL did not start: ~A" reason)))
+  #+android (raclette-watch))
 
 (defun prepare-desktop (desktop in-pixels)
   "Give DESKTOP, newly made, what every one has."
@@ -322,8 +293,9 @@ structures of SDL_events.h, which SDL promises not to move."
   "Open a window with OpenGL 3.3 and a depth buffer, and return its desktop.
 The window is not seen until SHOW-NATIVE-WINDOW."
   (start-sdl)
-  (loop for (attribute value) on (list +sdl-gl-context-major-version+ 3 +sdl-gl-context-minor-version+ 3
-                                       +sdl-gl-context-profile-mask+ +sdl-gl-context-profile-core+
+  (loop for (attribute value) on (list +sdl-gl-context-major-version+ 3 +sdl-gl-context-minor-version+ #-android 3 #+android 0
+                                       +sdl-gl-context-profile-mask+
+                                       #-android +sdl-gl-context-profile-core+ #+android +sdl-gl-context-profile-es+
                                        +sdl-gl-doublebuffer+ 1 +sdl-gl-depth-size+ 24) by #'cddr
         do (sdl-gl-set-attribute attribute value))
   (let* ((scale (if in-pixels 1.0 (sdl-get-display-content-scale (sdl-get-primary-display))))
@@ -345,10 +317,12 @@ The window is not seen until SHOW-NATIVE-WINDOW."
             (quit-sdl)
             (error 'no-opengl :reason reason)))
         (sdl-gl-set-swap-interval (if vsync 1 0))
+        #+android (unless resizable (setf (desktop-wanted desktop) (list width height)))
         (prepare-desktop desktop in-pixels)))))
 
 (defun show-native-window (desktop)
-  (sdl-start-text-input (desktop-window desktop))
+  ;; On Android this would open the keyboard on the screen: see EXPECT-TEXT.
+  #-android (sdl-start-text-input (desktop-window desktop))
   (sdl-show-window (desktop-window desktop)))
 
 (defun swap-native-window (desktop) (sdl-gl-swap-window (desktop-window desktop)))
@@ -363,6 +337,41 @@ The window is not seen until SHOW-NATIVE-WINDOW."
   (quit-sdl)
   (forget-entries))
 
+(defun place-on-screen (height density left top safe-width safe-height wanted)
+  "Where a window goes on a screen that is HEIGHT pixels high, of which the part at LEFT, TOP is clear of
+cameras and system bars. It takes all of that, or if WANTED, a width and height, as much as has that shape, and
+its units are then as large as they need to be. Returns its width, height and density, and in pixels its left, top,
+width, height and how far it is from the bottom."
+  (if wanted
+      (destructuring-bind (w h) wanted
+        (let* ((density (f32 (max 0.01 (min (/ safe-width w) (/ safe-height h)))))
+               (pixel-width (min safe-width (round (* density w)))) (pixel-height (min safe-height (round (* density h))))
+               (left (+ left (floor (- safe-width pixel-width) 2))) (top (+ top (floor (- safe-height pixel-height) 2))))
+          (values w h density left top pixel-width pixel-height (- height top pixel-height))))
+      (values (/ safe-width density) (/ safe-height density) density left top safe-width safe-height
+              (- height top safe-height))))
+
+#+android
+(defun window-metrics (desktop)
+  "The size of the window in its own units, and pixels to the unit, as values."
+  (cffi:with-foreign-objects ((width :int) (height :int) (safe :int 4))
+    (let ((window (desktop-window desktop)))
+      (sdl-get-window-size-in-pixels window width height)
+      (sdl-get-window-safe-area window safe)
+      (let ((screen-width (cffi:mem-ref width :int)) (screen-height (cffi:mem-ref height :int))
+            (scale (if (desktop-in-pixels desktop) 1.0 (sdl-get-window-display-scale window))))
+        (multiple-value-bind (w h density left top pixel-width pixel-height bottom)
+            (place-on-screen screen-height (if (plusp scale) scale 1.0)
+                             (cffi:mem-aref safe :int 0) (cffi:mem-aref safe :int 1)
+                             (max 1 (cffi:mem-aref safe :int 2)) (max 1 (cffi:mem-aref safe :int 3))
+                             (desktop-wanted desktop))
+          (setf (desktop-screen-width desktop) screen-width (desktop-screen-height desktop) screen-height
+                (desktop-left desktop) left (desktop-top desktop) top (desktop-bottom desktop) bottom
+                (desktop-pixel-width desktop) pixel-width (desktop-pixel-height desktop) pixel-height
+                (desktop-mouse-scale desktop) (/ density))
+          (values w h density))))))
+
+#-android
 (defun window-metrics (desktop)
   "The size of the window in its own units, and pixels to the unit, as values."
   (cffi:with-foreign-objects ((width :int) (height :int) (pixel-width :int) (pixel-height :int))
@@ -379,11 +388,74 @@ The window is not seen until SHOW-NATIVE-WINDOW."
         (flet ((whole (x) (if (= x (fround x)) (round x) x)))
           (values (whole (/ w density)) (whole (/ h density)) density))))))
 
+(defun split-events (events)
+  "Those of EVENTS that one frame can take, and those that have to wait for the next, as values. A
+frame knows that a key went down, but not how often, and reads the keys before the text. The keyboard on a
+screen corrects a word with many backspaces and new letters at once, and a finger can tap twice."
+  (let ((keys '()) (text nil) (released nil))
+    (loop for rest on events
+          for (kind what repeated) = (first rest)
+          when (case kind
+                 (:key-down (or text (and (not repeated) (member what keys))))
+                 ((:mouse-move :mouse-down) released))
+            return (values (ldiff events rest) rest)
+          do (case kind
+               (:key-down (push what keys))
+               (:text (setf text t))
+               (:mouse-up (setf released t)))
+          finally (return (values events '())))))
+
+#+android
+(defmethod backend-events :around ((desktop desktop) seconds)
+  "As the method for all systems, with what only a telephone does."
+  (cond ((desktop-paused desktop)
+         ;; Nothing can be drawn and nobody would see it, so wait here until the screen is ours again.
+         (let ((events (loop for events = (call-next-method desktop 1.0)
+                             until (or (find :foreground events :key #'first) (find :close events :key #'first))
+                             append events into all
+                             finally (return (append all events)))))
+           (setf (desktop-paused desktop) nil)
+           (when (not (member (desktop-sound desktop) '(nil :none)))
+             (with-foreign-floats () (sdl-resume-audio-stream-device (desktop-sound desktop))))
+           (when (find :card-lost events :key #'first) (with-foreign-floats () (renew-card desktop)))
+           (remove :card-lost events :key #'first)))
+        (t
+         (let* ((waiting (shiftf (desktop-later desktop) '()))
+                (events (append waiting (call-next-method desktop (if waiting 0.0 seconds)))))
+           (when (find :background events :key #'first)
+             (setf (desktop-paused desktop) t)
+             (when (not (member (desktop-sound desktop) '(nil :none)))
+               (with-foreign-floats () (sdl-pause-audio-stream-device (desktop-sound desktop)))))
+           (multiple-value-bind (now later) (split-events (remove :card-lost events :key #'first))
+             (setf (desktop-later desktop) later)
+             now)))))
+
+#+android
+(defmethod backend-draw :around ((desktop desktop) list width height)
+  (declare (ignore list width height))
+  (unless (desktop-paused desktop) (call-next-method)))
+#+android
+(define-foreign (raclette-ground-is-light "raclette_ground_is_light" nil) :void (light :int))
+#+android
+(defmethod backend-show :around ((desktop desktop))
+  (unless (desktop-paused desktop)
+    ;; The clock and the battery are on our ground, so they have to be dark on a light one.
+    (let* ((ground (desktop-ground desktop))
+           (light (> (+ (* 0.3 (red ground)) (* 0.6 (green ground)) (* 0.1 (blue ground))) 150)))
+      (unless (eq light (desktop-light desktop))
+        (setf (desktop-light desktop) light)
+        (raclette-ground-is-light (if light 1 0))))
+    (setf (desktop-ground desktop) 0)
+    (call-next-method)))
+
 (defmethod backend-events ((desktop desktop) seconds)
   (with-foreign-floats ()
     (let ((event (desktop-event desktop)) (events '()) (resized (zerop (desktop-pixel-width desktop))))
       (flet ((take ()
-               (let ((read (read-event event (desktop-mouse-scale desktop))))
+               (let* ((scale (desktop-mouse-scale desktop))
+                      (read (read-event event scale :left (* scale (desktop-left desktop)) :top (* scale (desktop-top desktop))
+                                                    :width (* scale (desktop-screen-width desktop))
+                                                    :height (* scale (desktop-screen-height desktop)))))
                  (cond ((eq (first read) :resized) (setf resized t))
                        (read (push read events))))))
         (when (and (plusp seconds) (truep (sdl-wait-event-timeout event (round (* 1000 seconds)))))
@@ -395,6 +467,28 @@ The window is not seen until SHOW-NATIVE-WINDOW."
       (let ((events (nreverse events)))
         (stable-sort events (lambda (a b) (and (eq (first a) :resize) (not (eq (first b) :resize)))))))))
 
+(defun expect-native-text (desktop place)
+  "Show the keyboard on the screen for text at PLACE, as EXPECT-TEXT has it, or if that is nil, hide it.
+A desktop has a keyboard already, which is always listened to."
+  #-android (declare (ignore desktop place))
+  #+android
+  (let ((window (desktop-window desktop)))
+    (if (null place)
+        (sdl-stop-text-input window)
+        (destructuring-bind (x y width height kind) place
+          (let ((scale (/ (desktop-mouse-scale desktop))) (properties (sdl-create-properties)))
+            ;; Android moves the whole picture up, if need be, so that this can be seen above the keyboard.
+            (cffi:with-foreign-object (area :int 4)
+              (loop for value in (list (+ (* scale x) (desktop-left desktop)) (+ (* scale y) (desktop-top desktop))
+                                       (* scale width) (* scale height))
+                    for i from 0
+                    do (setf (cffi:mem-aref area :int i) (round value)))
+              (sdl-set-text-input-area window area 0))
+            ;; The numbers are of android.text.InputType.
+            (sdl-set-number-property properties "SDL.textinput.android.inputtype"
+                                     (ecase kind (:text #x8001) (:lines #x28001) (:number #x3002) (:password #x81)))
+            (sdl-start-text-input-with-properties window properties))))))
+
 (defmethod backend-set ((desktop desktop) what value)
   (with-foreign-floats ()
     (let ((window (desktop-window desktop)))
@@ -405,6 +499,7 @@ The window is not seen until SHOW-NATIVE-WINDOW."
                    (sdl-set-window-size window (round width scale) (round height scale)))))
         (:fullscreen (sdl-set-window-fullscreen window (if value 1 0)))
         (:mouse-captured (sdl-set-window-relative-mouse-mode window (if value 1 0)))
+        (:text (expect-native-text desktop value))
         (:clipboard (sdl-set-clipboard-text value))
         (:cursor
          (cond ((eq value :none) (sdl-hide-cursor))
@@ -450,14 +545,3 @@ The window is not seen until SHOW-NATIVE-WINDOW."
   (with-foreign-floats ()
     (cffi:with-pointer-to-vector-data (data samples)
       (sdl-put-audio-stream-data (desktop-sound desktop) data (* 4 (length samples))))))
-
-;;; Executables.
-
-(defun forget-sdl ()
-  "Before an executable is saved: it opens SDL for itself, where it runs."
-  (when *sdl*
-    (ignore-errors (cffi:close-foreign-library *sdl*))
-    (setf *sdl* nil))
-  (forget-entries))
-
-(uiop:register-image-dump-hook 'forget-sdl)

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- nix/android.nix fills in what is between at signs. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="@id@"
+    android:versionCode="@versionCode@"
+    android:versionName="@version@">
+
+    <uses-sdk android:minSdkVersion="@minimum@" android:targetSdkVersion="@target@" />
+    <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+    @permissions@
+
+    <application
+        android:label="@title@"
+        android:icon="@drawable/icon"
+        android:theme="@style/Raclette"
+        android:allowBackup="true"
+        android:extractNativeLibs="false"
+        android:enableOnBackInvokedCallback="false"
+        android:debuggable="@debuggable@">
+        <meta-data android:name="org.raclette.main" android:value="@main@" />
+        <activity
+            android:name="org.raclette.RacletteActivity"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:alwaysRetainTaskState="true"
+            android:windowSoftInputMode="adjustPan"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

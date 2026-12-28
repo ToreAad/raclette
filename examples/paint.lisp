@@ -35,11 +35,14 @@
           (painting-y painting) (- (rl:mouse-y) (* y (painting-zoom painting))))))
 
 (defun paint (painting)
+  ;; All of its width is seen at first, also on a telephone.
+  (when (and (painting-fresh painting) (< (rl:window-width) 760))
+    (setf (painting-zoom painting) (/ (rl:window-width) 1200.0) (painting-x painting) 0.0))
   (rl:with-canvas ((painting-canvas painting))
     (when (or (painting-fresh painting) (rl:key-pressed-p :c))
       (rl:clear rl:+white+)
       (setf (painting-fresh painting) nil))
-    (cond ((and (rl:mouse-down-p) (> (rl:mouse-y) 48))
+    (cond ((and (rl:mouse-down-p) (> (rl:mouse-y) 48) (not (rest (rl:fingers))))
            (multiple-value-bind (x y) (canvas-point painting)
              (destructuring-bind (last-x last-y) (or (painting-last painting) (list x y))
                (rl:draw-line last-x last-y x y (painting-color painting) :thickness (painting-size painting))
@@ -54,14 +57,14 @@
            (rl:draw-circle x 24 12 color)
            (when (and (rl:mouse-pressed-p) (rl:point-in-circle-p (rl:mouse-x) (rl:mouse-y) x 24 16))
              (setf (painting-color painting) color)))
-  (rl:draw-text (format nil "~D%   left: draw   right: move   wheel: zoom   C: clear   S: save"
-                        (round (* 100 (painting-zoom painting))))
-                370 14 rl:+light-gray+ :size 15))
+  (rl:draw-text (format nil "~D%~:[~;   left: draw   right: move   wheel: zoom   C: clear   S: save~]"
+                        (round (* 100 (painting-zoom painting))) (> (rl:window-width) 760))
+                (if (> (rl:window-width) 760) 370 350) 14 rl:+light-gray+ :size 15))
 
 (defun frame ()
   (let ((painting *painting*))
     (unless (zerop (rl:mouse-wheel)) (zoom painting (expt 1.15 (rl:mouse-wheel))))
-    (when (rl:mouse-down-p :right)
+    (when (or (rl:mouse-down-p :right) (rest (rl:fingers))) ; two fingers move it, and a pinch zooms like the wheel
       (incf (painting-x painting) (rl:mouse-dx))
       (incf (painting-y painting) (rl:mouse-dy)))
     (paint painting)

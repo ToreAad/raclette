@@ -62,7 +62,7 @@ DOCK-SPACE, which takes what is left."
 (defun call-with-menu (function label enabled)
   (let* ((*disabled* (or *disabled* (not enabled))) (id (make-id label)) (popup-id (make-id :popup id)) (ui *ui*)
          (inside (eq (pane-kind *pane*) :popup)) (open (find-popup popup-id))
-         (width (if inside (menu-width) (+ 16.0 (width-of label)))) (height (if inside (+ 6 (text-height)) (field-height)))
+         (width (if inside (menu-width) (+ 16.0 (width-of label)))) (height (if inside (+ 2 (line-height)) (field-height)))
          (max-x (pane-max-x *pane*)))
     (multiple-value-bind (x y) (place-item width height)
       (when inside
@@ -102,7 +102,7 @@ another menu, or in a popup."
 (defun menu-item (label &key id shortcut checked (enabled t))
   "A choice in a menu. Returns true when it is chosen. SHORTCUT is only shown: use
 SHORTCUT-P, outside the menu, to act on it. CHECKED puts a mark before it."
-  (let* ((*disabled* (or *disabled* (not enabled))) (id (make-id (or id label))) (width (menu-width)) (height (+ 6 (text-height)))
+  (let* ((*disabled* (or *disabled* (not enabled))) (id (make-id (or id label))) (width (menu-width)) (height (+ 2 (line-height)))
          (needed (+ 40.0 (width-of label) (if shortcut (+ 28 (width-of shortcut)) 0))) (pane *pane*) (max-x (pane-max-x pane)))
     (multiple-value-bind (x y) (place-item width height)
       (setf (pane-max-x pane) (max max-x (+ x needed)))
@@ -116,8 +116,8 @@ SHORTCUT-P, outside the menu, to act on it. CHECKED puts a mark before it."
         (when checked
           (let ((middle (+ y (/ height 2))))
             (rl:draw-lines (list (+ x 7) middle (+ x 10) (+ middle 3) (+ x 16) (- middle 4)) (ink :accent) :thickness 2)))
-        (put-text label (+ x 24) (+ y 3) (ink :text))
-        (when shortcut (put-text shortcut (- (+ x width) (width-of shortcut) 8) (+ y 3) (ink :text-dim)))
+        (put-text label (+ x 24) (+ y (/ (- height (text-height)) 2)) (ink :text))
+        (when shortcut (put-text shortcut (- (+ x width) (width-of shortcut) 8) (+ y (/ (- height (text-height)) 2)) (ink :text-dim)))
         (when clicked (close-popup))
         clicked))))
 

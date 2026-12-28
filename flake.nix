@@ -42,6 +42,11 @@
 
       webPage = pkgs: options: import ./nix/web.nix pkgs options;
 
+      # Google has its tools for this one system.
+      androidSdk = import ./nix/android-sdk.nix { inherit nixpkgs; system = "x86_64-linux"; };
+      androidApp = options:
+        import ./nix/android.nix { pkgs = nixpkgs.legacyPackages.x86_64-linux; sdk = androidSdk.build; } options;
+
       # OpenGL without a screen or a graphics card: Mesa draws on the processor.
       headless = pkgs: {
         RACLETTE_SDL3 = sdl pkgs;
@@ -66,10 +71,17 @@
         # The examples as a web page, and the ECL it is made with: see docs/web.md.
         web = webPage pkgs { };
         ecl-wasm = pkgs.callPackage ./nix/ecl-wasm.nix { };
+      } // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+        # The examples as an APK, one that takes Lisp from adb, and the tools and a telephone to try
+        # them on: see docs/android.md.
+        android = androidApp { title = "raclette"; };
+        android-debug = androidApp { title = "raclette"; debuggable = true; };
+        android-sdk = androidSdk.emulator;
       });
 
       # A web page of a program of your own: (raclette.lib.webPage pkgs { name = ...; system = ...; src = ...; })
-      lib = { inherit webPage; };
+      # and an APK of one: (raclette.lib.androidApp { name = ...; system = ...; src = ...; main = ...; id = ...; })
+      lib = { inherit webPage androidApp; };
 
       # nix run . -- workbench
       apps = forAllSystems (pkgs: {

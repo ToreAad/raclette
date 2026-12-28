@@ -17,6 +17,14 @@
   (files '() :type list)
   (pointer :mouse :type symbol)         ; what moves the mouse: :mouse, :pen or :touch
   (events '() :type list)               ; those of this frame, the last one first
+  (fingers '() :type list)              ; of (id x y), the first that came down first
+  (keyboard-hidden nil)                 ; the user put the keyboard on the screen away
+  ;; What the one finger that is also the mouse does: see FOLLOW-FINGER.
+  (press-x 0.0 :type f32) (press-y 0.0 :type f32)
+  (held 0.0 :type f32)                  ; for how long it has been down without moving away
+  (dragging nil)                        ; it has moved away: :BEGUN in the frame it did
+  (pan-x 0.0 :type f32) (pan-y 0.0 :type f32) ; how far it pulls what is under it in this frame
+  (speed-x 0.0 :type f32) (speed-y 0.0 :type f32)
   (gamepads '() :type list))            ; of GAMEPAD
 
 (defstruct gamepad
@@ -29,9 +37,12 @@
 
 (defun begin-input (input)
   "Forget what was true only for the last frame."
+  ;; A finger that has been lifted is nowhere, and points at nothing.
+  (when (and (eq (input-pointer input) :touch) (member :left (input-buttons-released input)) (null (input-buttons-down input)))
+    (setf (input-mouse-x input) -1.0 (input-mouse-y input) -1.0))
   (setf (input-keys-pressed input) '() (input-keys-repeated input) '() (input-keys-released input) '()
         (input-buttons-pressed input) '() (input-buttons-released input) '()
-        (input-text input) "" (input-files input) '() (input-events input) '()
+        (input-text input) "" (input-files input) '() (input-events input) '() (input-keyboard-hidden input) nil
         (input-mouse-dx input) 0.0 (input-mouse-dy input) 0.0
         (input-wheel-x input) 0.0 (input-wheel-y input) 0.0)
   (dolist (pad (input-gamepads input))
@@ -40,11 +51,13 @@
 (defun apply-event (input event)
   "Change INPUT by EVENT. The events are:
 (:key-down key [repeated character modifiers]) (:key-up key) (:text string)
-(:mouse-move x y [dx dy pointer]) (:mouse-down button [clicks pointer]) (:mouse-up button)
+(:mouse-move x y [dx dy pointer]) (:mouse-down button [clicks pointer x y]) (:mouse-up button)
 (:wheel x y) (:focus-lost) (:drop-file path)
 (:gamepad-added id) (:gamepad-removed id) (:gamepad-down id button)
 (:gamepad-up id button) (:gamepad-axis id axis value)
-POINTER is :MOUSE, :PEN or :TOUCH. CHARACTER is what is printed on the key, if that is a character, and
+(:finger-down id x y) (:finger-move id x y) (:finger-up id) (:keyboard-hidden) (:background) (:foreground)
+The first finger is the mouse too, and has the events of both. (:background) comes on a telephone when another
+program gets the screen: save what is not to be lost, since there may be no other chance. POINTER is :MOUSE, :PEN or :TOUCH. CHARACTER is what is printed on the key, if that is a character, and
 MODIFIERS a list of those of :SHIFT :CTRL :ALT :SUPER :ALTGR that are held; the desktop gives both."
   (push event (input-events input))
   (destructuring-bind (kind &optional a b c d e) event
@@ -58,19 +71,29 @@ MODIFIERS a list of those of :SHIFT :CTRL :ALT :SUPER :ALTGR that are held; the 
          (pushnew a (input-keys-released input)))
         (:text (setf (input-text input) (concatenate 'string (input-text input) a)))
         (:mouse-move
-         ;; The first position is not a movement.
+         ;; The first position is not a movement, nor is that of a finger that comes down in another place.
          (let ((known (>= (input-mouse-x input) 0)))
-           (incf (input-mouse-dx input) (f32 (or c (if known (- a (input-mouse-x input)) 0))))
-           (incf (input-mouse-dy input) (f32 (or d (if known (- b (input-mouse-y input)) 0)))))
+           (unless (and (eq e :touch) (not known))
+             (incf (input-mouse-dx input) (f32 (or c (if known (- a (input-mouse-x input)) 0))))
+             (incf (input-mouse-dy input) (f32 (or d (if known (- b (input-mouse-y input)) 0))))))
          (setf (input-mouse-x input) (f32 a) (input-mouse-y input) (f32 b)
                (input-pointer input) (or e :mouse)))
         (:mouse-down (pushnew a (input-buttons-down input))
          (pushnew a (input-buttons-pressed input))
          (setf (input-clicks input) (or b 1)
-               (input-pointer input) (or c :mouse)))
+               (input-pointer input) (or c :mouse))
+         ;; A finger that comes down where the last one was does not move there first.
+         (when (and (eq c :touch) d e) (setf (input-mouse-x input) (f32 d) (input-mouse-y input) (f32 e))))
         (:mouse-up (setf (input-buttons-down input) (remove a (input-buttons-down input)))
          (pushnew a (input-buttons-released input)))
         (:wheel (incf (input-wheel-x input) (f32 a)) (incf (input-wheel-y input) (f32 b)))
+        (:finger-down (setf (input-fingers input) (append (remove a (input-fingers input) :key #'first)
+                                                          (list (list a (f32 b) (f32 c))))))
+        (:finger-move (let ((finger (assoc a (input-fingers input))))
+                        (when finger (setf (rest finger) (list (f32 b) (f32 c))))))
+        (:finger-up (setf (input-fingers input) (remove a (input-fingers input) :key #'first)))
+        (:keyboard-hidden (setf (input-keyboard-hidden input) t))
+        ((:background :foreground) (setf (input-fingers input) '()))
         (:focus-lost                    ; what is released elsewhere is not heard of here
          (setf (input-keys-released input) (union (input-keys-down input) (input-keys-released input))
                (input-keys-down input) '()
@@ -86,6 +109,60 @@ MODIFIERS a list of those of :SHIFT :CTRL :ALT :SUPER :ALTGR that are held; the 
         (t (error "~S is not an event. See APPLY-EVENT for those there are." event))))
     input))
 
+;;; A finger that is moved pulls what is under it along, and gives it speed when it
+;;; is lifted. What it pulls is for the libraries above to say.
+
+(defconstant +slop+ 8.0 "How far a finger moves, in units of the window, before it is taken to mean it.")
+
+(defun follow-finger (input dt)
+  "Work out what the finger that is the mouse does, after the events of a frame that took DT seconds."
+  (let ((down (member :left (input-buttons-down input))) (dt (max 0.001 dt)))
+    ;; Time passes for a finger that does nothing, and for what it set in motion.
+    (when (and (eq (input-pointer input) :touch) (or down (/= 0 (input-speed-x input)) (/= 0 (input-speed-y input))))
+      (request-frame))
+    (setf (input-pan-x input) 0.0 (input-pan-y input) 0.0)
+    (when (eq (input-dragging input) :begun) (setf (input-dragging input) t))
+    (cond ((not (eq (input-pointer input) :touch))
+           (setf (input-dragging input) nil (input-speed-x input) 0.0 (input-speed-y input) 0.0))
+          ((member :left (input-buttons-pressed input))
+           (setf (input-press-x input) (input-mouse-x input) (input-press-y input) (input-mouse-y input)
+                 (input-held input) 0.0 (input-dragging input) nil
+                 (input-speed-x input) 0.0 (input-speed-y input) 0.0))
+          (down
+           (unless (input-dragging input)
+             (if (> (max (abs (- (input-mouse-x input) (input-press-x input)))
+                         (abs (- (input-mouse-y input) (input-press-y input))))
+                    +slop+)
+                 (setf (input-dragging input) :begun)
+                 (incf (input-held input) dt)))
+           (when (input-dragging input)
+             (setf (input-pan-x input) (input-mouse-dx input) (input-pan-y input) (input-mouse-dy input)
+                   ;; On average over the last few frames, since single ones are uneven.
+                   (input-speed-x input) (lerp (input-speed-x input) (/ (input-mouse-dx input) dt) 0.35)
+                   (input-speed-y input) (lerp (input-speed-y input) (/ (input-mouse-dy input) dt) 0.35))))
+          (t
+           (setf (input-dragging input) nil)
+           (let ((slower (exp (* -3.0 dt))) (speed (max (abs (input-speed-x input)) (abs (input-speed-y input)))))
+             (cond ((< speed 25.0) (setf (input-speed-x input) 0.0 (input-speed-y input) 0.0))
+                   (t (setf (input-pan-x input) (* dt (input-speed-x input)) (input-pan-y input) (* dt (input-speed-y input))
+                            (input-speed-x input) (* slower (input-speed-x input))
+                            (input-speed-y input) (* slower (input-speed-y input))))))))))
+
+(defun finger-pan ()
+  "How far a finger pulls what is under it to the right and down in this frame, also for a while after it was
+lifted; true if it is still down; and in the frame in which it begins, :X or :Y, the way it goes most. As values."
+  (let ((input *input*))
+    (values (input-pan-x input) (input-pan-y input) (and (input-dragging input) t)
+            (when (eq (input-dragging input) :begun)
+              (if (> (abs (- (input-mouse-x input) (input-press-x input))) (abs (- (input-mouse-y input) (input-press-y input))))
+                  :x :y)))))
+
+(defun finger-held ()
+  "For how many seconds a finger has been down in the same place, or was before it moved away; nil for a mouse."
+  (when (and (eq (input-pointer *input*) :touch) (input-buttons-down *input*)) (input-held *input*)))
+
+(defun keyboard-hidden-p () (input-keyboard-hidden *input*))
+
 ;;; What programs ask.
 
 (defun events ()
@@ -98,6 +175,12 @@ and the letters typed before and after it may come in one frame. docs/testing.md
   "What last moved or pressed the mouse: :MOUSE, :PEN or :TOUCH. A finger needs larger things to press, and
 does not hover."
   (input-pointer *input*))
+
+(defun fingers ()
+  "The fingers on the screen, the one that came down first first: a list of (id x y). The id is a finger's as long
+as it is down. For a game with buttons on the screen, of which two can be held at once; what needs only one finger can
+use the mouse, which the first finger is too."
+  (input-fingers *input*))
 
 (defun key-in-p (key keys)
   "True if KEY is one of KEYS. :SHIFT, :CTRL, :ALT and :SUPER are either of two."

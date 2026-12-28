@@ -289,7 +289,7 @@ X-FORMAT say how to write numbers: a string for CL:FORMAT, or a function that re
                        (f32 (rl:clamp (+ from (* length (/ (- value (car range)) (- (cdr range) (car range))))) -1d5 1d5)))
                      (x-of (value) (place value xs left plot-width))
                      (y-of (value) (place value ys (+ top plot-height) (- plot-height))))
-              (multiple-value-bind (clicked hovered held) (interact id x y width height :tab nil)
+              (multiple-value-bind (clicked hovered held) (interact id x y width height :tab nil :pull :x)
                 (declare (ignore clicked))
                 (rl:draw-rectangle left top plot-width plot-height (ink :field) :radius 3)
                 (draw-legend (remove nil curves :key #'curve-label) left y plot-width)

@@ -59,22 +59,31 @@
   (when (ui:shortcut-p "Ctrl+S") (save-tasks))
   (when (ui:shortcut-p "Ctrl+Q") (rl:close-window)))
 
+(defun button-room (label)
+  "How wide a button with LABEL is, and the gap before it."
+  (+ (rl:text-width label :size (ui:style :font-size)) (* 2 (ui:style :field-x)) (ui:style :gap-x) 2))
+
 (defun task-line (task)
   ;; The task itself is the id: it may be anywhere in the list, and two tasks
   ;; may have the same title.
   (ui:with-id (task)
     (ui:checkbox nil (task-done task))
     (ui:same-line)
-    (ui:text-field nil (task-title task) :width -36)
+    (ui:text-field nil (task-title task) :width (- (button-room "×")))
     (ui:same-line)
     (when (ui:button "×") (setf *tasks* (remove task *tasks*)))
     (ui:hint "Remove this task")))
 
+(defun menu-height () (+ 4 (ui:field-height)))
+
 (defun frame ()
+  ;; On a telephone there is no saying whether the program ever has the screen again.
+  (when (member '(:background) (rl:events) :test #'equal) (save-tasks))
   (rl:clear #x1D2027FF)
   (ui:with-ui ()
     (menus)
-    (ui:window ("Tasks" :x 0 :y 30 :width (rl:window-width) :height (- (rl:window-height) 30) :fixed t :title-bar nil)
+    (ui:window ("Tasks" :x 0 :y (menu-height) :width (rl:window-width) :height (- (rl:window-height) (menu-height))
+                        :fixed t :title-bar nil)
       (ui:heading "Tasks")
       (ui:dim-text "~D of ~D done" (count-if #'task-done *tasks*) (length *tasks*))
       (ui:progress-bar (/ (count-if #'task-done *tasks*) (max 1 (length *tasks*))))
@@ -82,9 +91,9 @@
             do (ui:radio-button name *shown* value)
                (ui:same-line))
       (ui:spacing 0)
-      (ui:child ("list" :height -36)
+      (ui:child ("list" :height (- (+ (ui:field-height) (ui:style :gap-y))))
         (mapc #'task-line (shown-tasks)))
-      (ui:text-field nil *new* :hint "What is to be done?" :width -70)
+      (ui:text-field nil *new* :hint "What is to be done?" :width (- (button-room "Add")))
       (when (ui:item-entered-p) (add-task))
       (ui:same-line)
       (when (ui:button "Add" :primary t :width :fill) (add-task)))))

@@ -45,9 +45,10 @@
   (lay:box (:float '(:x 8 :y -8 :at (:right :top) :point (:right :top)) :padding '(9 3) :radius 10 :background *cheese*)
     (lay:text text :size 12 :color *ink*)))
 
-(defun card (title body chosen)
-  (lay:box (:direction :column :width '(:grow 180) :height :grow :padding 18 :gap 8 :radius 12 :background rl:+white+
+(defun card (index title body chosen)
+  (lay:box (:id (list :card index) :direction :column :width '(:grow 180) :height :grow :padding 18 :gap 8 :radius 12 :background rl:+white+
             :border (if chosen (list 2 *cheese*) (list 1 *line*)))
+    (when (lay:clicked-p) (setf *chosen* index))
     (lay:text title :size 19 :color *ink*)
     (lay:text body :size 15 :color *soft*)
     (when chosen (badge "reading"))))
@@ -58,16 +59,19 @@
     (rl:draw-circle cx cy r *cheese* :start 30 :end 320)
     (rl:draw-circle cx cy r #xC97F1FFF :start 30 :end 320 :outline 6)))
 
+(defun narrow-p () (< (rl:window-width) 560))
+
 (defun frame ()
   (rl:clear *paper*)
   (lay:with-layout ()
-    (lay:box (:width :grow :height :grow :padding 20 :gap 20)
-      (sidebar)
+    (lay:box (:width :grow :height :grow :padding (if (narrow-p) 10 20) :gap 20)
+      ;; A telephone has no room for it, and there the cards can be chosen themselves.
+      (unless (narrow-p) (sidebar))
       (lay:box (:direction :column :width :grow :height :grow :gap 18)
         (lay:box (:width :grow :padding 20 :gap 20 :radius 12 :background #xF6E3C2FF :align-y :center)
-          (lay:box (:width 110 :height 110 :draw #'wheel))
+          (lay:box (:width (if (narrow-p) 70 110) :height (if (narrow-p) 70 110) :draw #'wheel))
           (lay:box (:direction :column :width :grow :gap 6)
-            (lay:text "A dish of few parts" :size 30 :color *ink*)
+            (lay:text "A dish of few parts" :size (if (narrow-p) 24 30) :color *ink*)
             (lay:text "Cheese, heat and potatoes. What there is to it is how they meet, and that they meet at the right moment."
                       :size 16 :color *ink*)))
         ;; Two cards to a row, or one when the window is narrow.
@@ -77,7 +81,7 @@
                   do (lay:box (:width :grow :gap 14)
                        (loop for i from start below (min (length *articles*) (+ start columns))
                              do (destructuring-bind (title body) (nth i *articles*)
-                                  (card title body (= i *chosen*))))))))))))
+                                  (card i title body (= i *chosen*))))))))))))
 
 (defun main ()
   (rl:run 'frame :title "Page" :width 920 :height 620 :idle t))

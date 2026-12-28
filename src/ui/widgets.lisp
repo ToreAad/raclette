@@ -155,7 +155,7 @@ is held."
   (let ((width (f32 width)) (height (f32 height)) (id (make-id id)))
     (multiple-value-bind (x y) (place-item width height)
       (draw-keyboard-ring id x y width height)
-      (interact id x y width height))))
+      (interact id x y width height :pull t))))
 
 (defun link (label &key id)
   "Text that can be clicked."
@@ -193,11 +193,12 @@ is held."
 
 (defun %choice (label chosen shape)
   "The box or circle of a checkbox or radio button, and its label."
-  (let* ((id (make-id label)) (text (label-text label)) (size (fround (+ 4 (text-height))))
+  (let* ((id (make-id label)) (text (label-text label)) (size (fround (+ 4 (text-height)))) (height (line-height))
          (width (if text (+ size 8 (width-of text)) size)))
-    (multiple-value-bind (x y) (place-item width size)
-      (multiple-value-bind (clicked hovered held) (interact id x y width size)
-        (let ((color (if chosen
+    (multiple-value-bind (x top) (place-item width height)
+      (multiple-value-bind (clicked hovered held) (interact id x top width height)
+        (let* ((y (+ top (fround (/ (- height size) 2))))
+               (color (if chosen
                          (ink (cond (held :accent-active) (hovered :accent-hot) (t :accent)))
                          (ink (cond (held :field-active) (hovered :field-hot) (t :field)))))
               (middle (+ x (/ size 2))) (centre (+ y (/ size 2))))
@@ -237,7 +238,7 @@ In a popup that closes it, unless CLOSE is nil."
   (let* ((width (f32 (cond ((numberp width) width)
                            ((measured-p) (max (available-width) (+ 12 (width-of label))))
                            (t (available-width)))))
-         (height (f32 (or height (+ 4 (text-height))))) (id (make-id (or id label)))
+         (height (f32 (or height (line-height)))) (id (make-id (or id label)))
          (needed (+ 12 (width-of label))) (pane *pane*) (max-x (pane-max-x pane)))
     (multiple-value-bind (x y) (place-item width height)
       ;; It fills the width there is, but needs only its label's.
@@ -275,7 +276,7 @@ In a popup that closes it, unless CLOSE is nil."
                                    (when (and now (< (pane-frame *pane*) 0)) (scroll-to-here)))))
                          choices)))
              (if (> (length choices) 12)
-                 (child ("choices" :height (* 12 (+ (text-height) 10)) :width (- width 20) :border nil :background nil) (choices))
+                 (child ("choices" :height (* 12 (+ (line-height) 6)) :width (- width 20) :border nil :background nil) (choices))
                  (choices)))))
        popup-id :min-width width)
       (set-item-rectangle x y width height))
@@ -290,7 +291,7 @@ KEY returns what to show for a choice."
 (defun %list-box (label value choices key test width height)
   (let ((result value) (picked nil))
     (group ()
-      (child (label :width (resolve-width width) :height (or height (* 7 (+ (text-height) 10))))
+      (child (label :width (resolve-width width) :height (or height (* 7 (+ (line-height) 6))))
         (map nil (lambda (choice)
                    (with-id (choice)
                      (when (selectable (princ-to-string (funcall key choice)) (funcall test choice value) :close nil)
@@ -331,12 +332,14 @@ KEY returns what to show for a choice."
   "The id of the field of text that the number field ID is while it is typed in."
   (make-id :typing id))
 
+(defvar *typing* :text "What is typed in a field, as EXPECT-TEXT has it.")
+
 (defun edit-number (id x y width height value format low high)
   "While the number field ID is being typed in, draw that. Returns true, as
 values, if it is, if the number changed, and the number."
   (let ((editor (ui-editor *ui*)) (field (typing-id id)) (by-key (keyboard-used-p)))
     (when (and editor (eql (editor-id editor) field) (eql (ui-keyboard *ui*) field))
-      (multiple-value-bind (changed text entered) (edit-line field x y width height (editor-text editor))
+      (multiple-value-bind (changed text entered) (let ((*typing* :number)) (edit-line field x y width height (editor-text editor)))
         (declare (ignore changed))
         ;; If the keyboard came from the number, it goes back there.
         (when (or entered (null (ui-keyboard *ui*))) (activate-keyboard (and by-key id) :shown by-key))
@@ -370,8 +373,7 @@ values, if it is, if the number changed, and the number."
         (cond
           (editing (setf new number) (unless changed (setf new model)))
           (t
-           (multiple-value-bind (clicked hovered held) (interact id x y width height :keys '(:left :right))
-             (declare (ignore clicked))
+           (multiple-value-bind (clicked hovered held) (interact id x y width height :keys '(:left :right) :pull :x)
              (when (or (key-clicked-p id) (and hovered (rl:mouse-pressed-p) (or (rl:double-clicked-p) (command-key-p))))
                (start-number id model format))
              (labels ((share (v)
@@ -380,7 +382,8 @@ values, if it is, if the number changed, and the number."
                               (t (/ (- v low) (- high low)))))
                       (value-at (share)
                         (if logarithmic (* low (expt (/ high low) share)) (rl:lerp low high share))))
-               (when held
+               ;; A finger that comes down may be going to scroll, so the slider waits until it knows.
+               (when (if (eq (rl:pointer-kind) :touch) (or clicked (and held (nth-value 2 (finger-pan)))) held)
                  (let* ((v (value-at (rl:clamp (/ (- (rl:mouse-x) x 7) (max 1 (- width 14))) 0.0 1.0)))
                         (v (if step (* step (round v step)) v)))
                    (setf new (like (rl:clamp v low high) model))))
@@ -413,10 +416,11 @@ above 0."
         (cond
           (editing (when changed (setf new number)))
           (t
-           (multiple-value-bind (clicked hovered held) (interact id x y width height :keys '(:left :right))
-             (declare (ignore clicked))
+           (multiple-value-bind (clicked hovered held) (interact id x y width height :keys '(:left :right) :pull :x)
              (when (or hovered held) (rl:set-cursor :resize-x))
-             (when (or (key-clicked-p id) (and hovered (rl:mouse-pressed-p) (or (rl:double-clicked-p) (command-key-p))))
+             (when (or (key-clicked-p id) (and hovered (rl:mouse-pressed-p) (or (rl:double-clicked-p) (command-key-p)))
+                       ;; A finger types with one tap, as people expect on a telephone.
+                       (and clicked (eq (rl:pointer-kind) :touch) (< (abs (- (rl:mouse-x) (ui-grab-x *ui*))) 8)))
                (start-number id model format))
              (when held
                (unless (ui-grabbed *ui*) (setf (ui-grabbed *ui*) (list model)))
@@ -434,7 +438,7 @@ above 0."
 
 (define-place-widget drag (place &key (speed 0.1) low high format width)
   "A number changed by dragging it to the sides, SPEED for each step of the mouse;
-ten times that with Shift, a tenth with Alt. A double click lets it be typed. LOW
+ten times that with Shift, a tenth with Alt. A double click, or a tap with a finger, lets it be typed. LOW
 and HIGH, if given, limit it. FORMAT is as for SLIDER."
   %drag speed low high format width)
 
@@ -509,7 +513,7 @@ had it, or the program changed the text behind it."
 (defun edit-line (id x y width height text &key hint password)
   "A field with one line of text. Returns true, as values, if the text changed,
 the text, and true if Enter was pressed."
-  (multiple-value-bind (clicked hovered held) (interact id x y width height :keys t)
+  (multiple-value-bind (clicked hovered held) (interact id x y width height :keys t :pull :x)
     (declare (ignore clicked))
     (when (or hovered held) (rl:set-cursor :text))
     (when (and hovered (rl:mouse-pressed-p)) (activate-keyboard id))
@@ -524,7 +528,9 @@ the text, and true if Enter was pressed."
           (when (rl:key-pressed-p :escape) (activate-keyboard nil))
           (setf text (editor-text editor)))
         (draw-button-ground x y width height hovered nil :field)
-        (when focused (rl:draw-rectangle x y width height (ink :accent) :radius (style :radius) :outline 1.5))
+        (when focused
+          (rl:expect-text x y width height (if password :password *typing*))
+          (rl:draw-rectangle x y width height (ink :accent) :radius (style :radius) :outline 1.5))
         (let* ((string (shown text))
                (cursor-x (if focused
                              (rl:text-width string :end (editor-cursor editor) :size (style :font-size) :font (font))
@@ -638,6 +644,8 @@ return how wide the widest is."
   (let* ((cursor (editor-cursor editor)) (x (+ (lines-x lines) (offset-of lines cursor)))
          (y (+ (lines-y lines) (* (text-height) (line-of (lines-starts lines) cursor)))))
     (when follow (follow-cursor x y))
+    (rl:expect-text (pane-inner-x *pane*) (rl:clamp y (pane-inner-y *pane*) (+ (pane-inner-y *pane*) (pane-inner-height *pane*)))
+                    (pane-inner-width *pane*) (text-height) :lines)
     (when (caret-shown-p editor) (rl:draw-rectangle (fround x) y 1.5 (text-height) (ink :text)))))
 
 (defun text-area-body (id value)
@@ -711,7 +719,7 @@ lets its alpha be changed too."
       (flet ((use (h s v) (setf hue h saturation s brightness v new (rl:hsv h s v (rl:alpha value)))))
         (group ()
           (multiple-value-bind (x y) (place-item size size)
-            (multiple-value-bind (clicked hovered held) (interact id x y size size :tab nil)
+            (multiple-value-bind (clicked hovered held) (interact id x y size size :tab nil :pull t)
               (declare (ignore clicked hovered))
               (when held
                 (use hue (rl:clamp (/ (- (rl:mouse-x) x) size) 0.0 1.0) (- 1.0 (rl:clamp (/ (- (rl:mouse-y) y) size) 0.0 1.0)))))
@@ -723,7 +731,7 @@ lets its alpha be changed too."
               (rl:draw-circle cx cy 7 #x00000090 :outline 1)))
           (same-line)
           (multiple-value-bind (x y) (place-item bar size)
-            (multiple-value-bind (clicked hovered held) (interact (make-id :hue id) x y bar size :tab nil)
+            (multiple-value-bind (clicked hovered held) (interact (make-id :hue id) x y bar size :tab nil :pull t)
               (declare (ignore clicked hovered))
               (when held (use (* 359.9 (rl:clamp (/ (- (rl:mouse-y) y) size) 0.0 1.0)) saturation brightness)))
             (dotimes (i 6)
@@ -758,7 +766,7 @@ lets its alpha be changed too."
 
 (defun call-with-tree-node (function label &key id open leaf selected)
   (let* ((id (make-id (or id label))) (memory (make-id :open id)) (was-open (and (not leaf) (remembered memory open)))
-         (height (+ 4 (text-height))) (width (f32 (if (measured-p) (+ 26 (width-of label)) (available-width))))
+         (height (line-height)) (width (f32 (if (measured-p) (+ 26 (width-of label)) (available-width))))
          (arrow (f32 (style :indent))))
     (multiple-value-bind (x y) (place-item width height)
       (setf (pane-max-x *pane*) (max (pane-left *pane*) (min (pane-max-x *pane*) (+ x (max 26.0 (width-of label) arrow 26.0)))))
@@ -775,7 +783,7 @@ lets its alpha be changed too."
             (rl:draw-rectangle x y width height (ink (if (eq selected t) :selected :hot)) :radius (style :radius)))
           (draw-keyboard-ring id x y width height)
           (unless leaf (draw-arrow x (+ y (/ (- height 16) 2)) 16 (if was-open :down :right) (ink :text-dim)))
-          (put-text label (+ x arrow) (+ y 2) (ink :text))
+          (put-text label (+ x arrow) (+ y (/ (- height (text-height)) 2)) (ink :text))
           (when was-open
             ;; What is asked of the last item afterwards is about the node, not what is in it.
             (let ((ui *ui*) (over (ui-item-hovered *ui*)) (*id* id))

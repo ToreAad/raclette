@@ -24,7 +24,8 @@ Returns true if Escape was."
     (unless id
       (setf id (make-id (list :drag object)))
       (multiple-value-call #'interact id (item-rectangle) :tab nil))
-    (when (and (eql id (ui-active ui)) (null (ui-cargo ui)) (rl:mouse-down-p)
+    (when (eql id (ui-active ui)) (setf (ui-active-pull ui) :held))
+    (when (and (eql id (ui-active ui)) (null (ui-cargo ui)) (rl:mouse-down-p) (>= (or (finger-held) 1) +pick-up+)
                (> (+ (abs (- (rl:mouse-x) (ui-grab-x ui))) (abs (- (rl:mouse-y) (ui-grab-y ui)))) 4))
       (setf (ui-cargo ui) (make-cargo :id id :object object)))
     (when (and (ui-cargo ui) (eql id (cargo-id (ui-cargo ui))))

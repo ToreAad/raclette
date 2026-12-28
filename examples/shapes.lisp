@@ -7,10 +7,16 @@
 (in-package #:raclette-examples.shapes)
 
 (defun labelled (column row text draw)
-  "Call DRAW with the middle of a field in the grid, and write TEXT under it."
-  (let ((x (+ 100 (* column 150))) (y (+ 95 (* row 135))))
-    (funcall draw x y)
-    (rl:draw-text text (- x (/ (rl:text-width text :size 14) 2)) (+ y 48) rl:+dark-gray+ :size 14)))
+  "Call DRAW with the middle of a field in the grid, and write TEXT under it. There are five fields in a row,
+or as many as the window has room for."
+  (let* ((columns (max 1 (min 5 (floor (rl:window-width) 130)))) (width (min 150 (/ (rl:window-width) columns)))
+         (left (min 25 (/ (- (rl:window-width) (* columns width)) 2))))
+    (multiple-value-setq (row column) (floor (+ (* 5 row) column) columns))
+    (draw-field (+ left (* width (+ column 0.5))) (+ 95 (* row 135)) text draw)))
+
+(defun draw-field (x y text draw)
+  (funcall draw x y)
+  (rl:draw-text text (- x (/ (rl:text-width text :size 14) 2)) (+ y 48) rl:+dark-gray+ :size 14))
 
 (defmacro show ((column row text) (x y) &body body)
   `(labelled ,column ,row ,text (lambda (,x ,y) ,@body)))
@@ -24,7 +30,7 @@
       (rl:draw-rectangle (- x 45) (- y 30) 90 60 rl:+red+))
     (show (1 0 "rounded") (x y)
       (rl:draw-rectangle (- x 45) (- y 30) 90 60 rl:+orange+ :radius 16))
-    (show (2 0 "some corners, outlined") (x y)
+    (show (2 0 "some corners") (x y)
       (rl:draw-rectangle (- x 45) (- y 30) 90 60 rl:+gold+ :radius '(24 0 24 0) :outline 5))
     (show (3 0 "turned") (x y)
       (rl:draw-rectangle x y 80 36 rl:+lime+ :rotation turn :origin '(40 18)))

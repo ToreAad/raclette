@@ -8,36 +8,14 @@
 
 (ffi:clines "#include \"web/raclette.h\"")
 
-(defmacro define-foreign ((name foreign-name finder) result &rest arguments)
-  "Define NAME to call the C function FOREIGN-NAME, which is linked in."
-  (declare (ignore finder))
-  (flet ((c-type (type)
-           (ecase type
-             ((:uint32 :pointer) :uint32-t)
-             (:uint8 :uint8-t)
-             (:string :cstring)
-             ((:int :long :float :void) type))))
-    `(defun ,name ,(mapcar #'first arguments)
-       (ffi:c-inline ,(loop for (name type) in arguments
-                            collect (if (eq type :string) `(coerce ,name 'base-string) name))
-                     ,(loop for (nil type) in arguments collect (c-type type))
-                     ,(c-type result)
-                     ,(format nil "~A~A(~{~A~^, ~})"
-                              ;; WebGL has no pixels of 32 bits, so these two turn them.
-                              (if (member foreign-name '("glTexImage2D" "glReadPixels") :test #'string=) "raclette_" "")
-                              foreign-name
-                              (loop for (nil type) in arguments for digit across "0123456789ABCDEF"
-                                    collect (format nil "~A#~A" (if (eq type :pointer) "(void*)" "") digit)))
-                     :one-liner t))))
-
 (defvar *glsl-version* "#version 300 es
 precision highp float; precision highp int;" "How a shader for this OpenGL begins.")
-
-(defmacro with-foreign-floats (() &body body) `(progn ,@body))
 
 (defstruct (desktop (:copier nil))
   "The backend of a window that is a canvas in a page."
   (pixel-width 0 :type fixnum) (pixel-height 0 :type fixnum)
+  (left 0 :type fixnum) (bottom 0 :type fixnum) ; the window is all of the canvas
+  (ground 0)
   (opened (now))
   (events '()) (clipboard "" :type string)
   ;; What gl.lisp keeps.
@@ -77,6 +55,9 @@ precision highp float; precision highp int;" "How a shader for this OpenGL begin
                do (setf (desktop-clipboard desktop) (second event))
         else collect event))
 
+(defmethod backend-set ((desktop desktop) (what (eql :text)) value)
+  "A page has no keyboard on the screen yet: see backlog/026."
+  (declare (ignore value)))
 (defmethod backend-set ((desktop desktop) what value)
   (when (eq what :clipboard) (setf (desktop-clipboard desktop) value))
   (when (eq what :size) (error "A web page decides itself how large its canvas is, not ~S." 'resize-window))

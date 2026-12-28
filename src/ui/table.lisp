@@ -53,7 +53,7 @@
   (let* ((n (length (table-names table))) (left (aref (table-lefts table) i))
          (edge (+ left (aref (table-widths table) i) (/ gap 2))))
     (multiple-value-bind (clicked hovered held)
-        (interact (make-id i (make-id :edge (table-id table))) (- edge 4) y 8 height :tab nil)
+        (interact (make-id i (make-id :edge (table-id table))) (- edge 4) y 8 height :tab nil :pull t)
       (declare (ignore clicked))
       (when (or hovered held)
         (rl:set-cursor :resize-x)
@@ -68,7 +68,7 @@
 
 (defun draw-table-header (table sort gap resizable)
   "The names of the columns. Returns the new SORT, if a name is clicked."
-  (let* ((n (length (table-names table))) (height (+ 6 (text-height))) (result sort))
+  (let* ((n (length (table-names table))) (height (+ 2 (line-height))) (result sort))
     (multiple-value-bind (x y) (place-item 0 height)
       (declare (ignore x))
       (rl:draw-rectangle (table-x table) y (table-width table) height (ink :header) :radius 3)
@@ -86,7 +86,7 @@
           (let* ((arrow (if sorted 14 0)) (text (fit-text name (- width arrow))))
             (put-text text
                       (if (eq (aref (table-aligns table) i) :right) (- (+ left width) (width-of text) arrow) left)
-                      (+ y 3) (ink :text-dim)))
+                      (+ y (/ (- height (text-height)) 2)) (ink :text-dim)))
           (when sorted
             (draw-arrow (- (+ left width) 13) (+ y (/ (- height 13) 2)) 13 (if (eq (cdr sort) :up) :up :down)
                         (ink :text-dim))))))
@@ -156,7 +156,7 @@ KEYS are functions, one for each column, that return a number or a string."
                        (if (eq direction :up) #'before (lambda (a b) (before b a)))
                        :key (or (nth column keys) #'identity))))))
 
-(defun row-height () "The height of a table row with one line of text." (+ 8.0 (fround (text-height))))
+(defun row-height () "The height of a table row with one line of text." (+ 4.0 (line-height)))
 
 (defun call-with-row (function &key selected clickable id)
   (let* ((table (or *table* (error "ROW works only inside TABLE."))) (pane *pane*)

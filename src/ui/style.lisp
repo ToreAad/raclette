@@ -20,8 +20,9 @@
         ;; see red and green alike.
         :plot-colors '(#x338CEDFF #xE76624FF #x00A888FF #xD28E05FF #xE24D8BFF #x0AAC23FF #x9887EFFF #xEB6263FF)
         ;; Measures, in units of the window.
-        :font-size 14 :padding 10 :field-x 8 :field-y 4 :gap-x 8 :gap-y 6 :indent 18
+        :font-size 14 :padding 10 :field-x 8 :field-y 4 :line-y 2 :gap-x 8 :gap-y 6 :indent 18
         :radius 5 :window-radius 8 :scrollbar-size 12 :border-size 1
+        :keep-inside nil                ; all of a window stays on the screen, and it is no larger than that
         :font nil :mono-font nil)       ; nil for raclette's own
   "The usual style: light text on dark grey.")
 
@@ -41,7 +42,13 @@
           *dark-style*)
   "Dark text on white.")
 
-(defvar *style* *dark-style*
+(defvar *touch-sizes*
+  '(:font-size 16 :padding 12 :field-x 12 :field-y 10 :line-y 9 :gap-x 10 :gap-y 8 :indent 24 :scrollbar-size 10
+    :keep-inside t)
+  "Measures for fingers and small screens, to put in front of a style: (append *touch-sizes* *light-style*).
+They are in the style that a program on a telephone begins with.")
+
+(defvar *style* #-android *dark-style* #+android (append *touch-sizes* *dark-style*)
   "The style in use: a plist. Set it to *LIGHT-STYLE*, or to a plist of your own
 in front of one of the two.")
 
@@ -70,6 +77,9 @@ in front of one of the two.")
 (defun field-height ()
   "The height of a button or a field with one line of text."
   (fround (+ (text-height) (* 2 (style :field-y)))))
+(defun line-height ()
+  "The height of a line that can be chosen, as in a list or a menu."
+  (fround (+ (text-height) (* 2 (style :line-y)))))
 (defun width-of (string) (rl:text-width string :size (style :font-size) :font (font)))
 
 (defun put-text (string x y color &key (start 0) end)
