@@ -1,0 +1,53 @@
+#+TITLE: 033 What a review found: what a user meets
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Foundation
+:DEPENDS: 006 007 008 028
+:CREATED: 2026-12-28
+:END:
+
+* Goal
+Nothing stalls, hangs or signals where the program and its user did nothing unusual.
+
+Found by the review of 2026-12-28, which read all of =src/=, =web/=, =ecl/=, =android/= and the examples. Each defect was
+shown by running it in a window in memory unless it says /read/. These twelve come first; 034 to 040 have the rest.
+
+* Scope
+- =src/window.lisp:358=: =(request-frame)= does nothing under =:idle=. The stepper takes one from the count right after the
+  frame that set it. So the caret does not blink, =glide= stops after three frames, a long press never comes, a fling freezes
+  and a tooltip that waits never shows. With a count of 2 all is well
+- =src/ui/core.lisp:362-384=: a widget that is disabled while it is held keeps the mouse for good, since the release is seen
+  only inside =(unless *disabled* ...)=. Nothing else can be clicked, and a slider keeps following the mouse with the button up
+- =src/ui/dock.lisp:97-100=: dropping a window on the middle target signals a type error when the dock has a tree but none of
+  its windows is open: =(dock-space :layout '("A"))=, close A, drag B onto the middle. =retry-frame= meets it again
+- =src/ui/pane.lisp:273, 299-306, 89=: the parts of a window have ids in the same space as the widgets in it. So
+  =(arrow-button :left)= and =:right= resize a resizable window and never click, and a widget with =:id :close=, =:title=,
+  =:collapse=, =:corner=, =:bottom= or =:scrollbar= never clicks
+- =src/models.lisp:216-227=: =parse-number= computes =(expt 10 exponent)= without a limit, and a number field parses its text
+  in every frame. =1e3000000= typed into one takes 20 s a frame; =1e40= in a =drag= without limits signals an overflow. An OBJ
+  file can do the same to =load-mesh=
+- =src/ui/core.lisp:145=: =make-id= never returns on a list that goes in a circle, so the inspector hangs on the click that
+  opens one, though its method for conses knows of circles
+- =src/ui/widgets.lisp:263=: =combo= with a vector of choices and a value that is not among them signals a type error, from
+  =member=. That is the case =:placeholder= is for
+- =src/ui/pane.lisp:510-526=, =src/ui/keys.lisp:194-200, 266-268=: a modal stops the mouse but not the keyboard. What is typed
+  goes to the text field behind it, Space and Return press the button behind it, and the arrows move the keyboard there
+- =src/own-loop.lisp:33-61=: a window from =open-window= has no clock, no finger, no screenshots and no jobs. =elapsed-time=
+  stays 0, =fps= is 0, =finger-held= is 0 so nothing scrolls by finger, =save-screenshot= writes nothing, and what
+  =call-in-window= was given waits for a later =run=. The first =frame-time= is 1.0
+- =src/sound.lisp:268-269=: =mix-sound= reads =*voices*=, mixes, and stores the old list filtered. A =play-sound= or
+  =stop-sound= made meanwhile, as from the function of a stream or from another thread, is undone
+- =src/sound.lisp:69, 94-99=: a block from a stream's function that is shorter than its channels adds no frames, and
+  =fill-stream= asks again without end. A block of odd length for two channels loses its last sample
+- =src/base.lisp:76=, =src/png.lisp:186=, =src/font.lisp:23=: a file whose name has =[=, =*= or =?= in it cannot be loaded or
+  saved, since SBCL reads the string as a wild pathname. =NotoSans[wght].ttf= is the usual name of a variable font
+
+* Acceptance criteria
+- Each of the twelve has a test that fails before and passes after
+- =just check= passes
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../design.md][design.md]], [[file:../src/window.lisp][src/window.lisp]], [[file:../src/ui/core.lisp][src/ui/core.lisp]]

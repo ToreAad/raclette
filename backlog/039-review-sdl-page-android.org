@@ -1,0 +1,65 @@
+#+TITLE: 039 What a review found: SDL, the page and Android
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Platforms and shipping
+:DEPENDS: 004 026 030 032
+:CREATED: 2026-12-28
+:END:
+
+* Goal
+What is foreign is released when it is done with, and a page and a telephone do what the desktop does.
+
+Found by the review of 2026-12-28. These were read against the headers of SDL 3.4.18 and the source of SDL 3.4.0; none was run
+in a browser or on a telephone. All other signatures, offsets into events and constants were compared with the headers and
+were right.
+
+* Scope
+** SDL
+- =src/sdl.lisp:514-525=: =expect-native-text= makes a group of properties each time the place for text changes and never
+  destroys it; =SDL_StartTextInputWithProperties= copies what it is given
+- =src/sdl.lisp:57=: =SDL_SetNumberProperty= takes a =Sint64=, and is declared with =:int=. It works as long as the other
+  half of the register is zero
+- =src/sdl.lisp:229=: a gamepad is opened at each =:gamepad-added= and never closed
+- =src/sdl.lisp:569-577=, =src/window.lisp:243=: a window from =run= that finds no sound device the first time stores
+  =:none= and never tries again, since =(:sound-device-added)= is dropped. It is silent until it is closed and opened again
+- =src/own-loop.lisp:105-107=: the window without OpenGL does not multiply by the scale of the display, as
+  =open-native-window= does (=src/sdl.lisp:317-324=). On X11 or Windows at 200 % it is half as large as asked
+- =src/sdl.lisp:279-281, 294=: closing a window puts SBCL's own handler of SIGTERM back, not the one that was there. A
+  program that had set one loses it
+
+** In a page
+- =web/raclette.js:147-159=: a second mouse button pressed while one is held is lost, and a button can stay down. A browser
+  sends =pointerdown= for the first button and =pointerup= for the last; the changes between come as =pointermove=
+- =web/raclette.js:148-159=: every finger is the mouse. A second finger moves the mouse and presses it, and lifting either
+  lets go. No =:finger-...= events are sent, so =fingers= is empty and a pinch is not the wheel, which =examples/paint.lisp=
+  needs. =event.isPrimary= is not looked at
+- =web/window.lisp:94-99, 125-130=: =web-safely= and =web-evaluate= handle =error=, where =android/program.lisp:19= handles
+  =serious-condition= and says why. Endless recursion in a frame passes them
+- A lost WebGL context is not listened for
+
+** On Android
+- =src/sdl.lisp:458-474=, =src/gl.lisp:405=, =src/window.lisp:175, 329=: in the frame that gets =(:background)=, SDL has
+  already taken the context away, so =canvas-image= and =save-screenshot= give an empty picture. That is the frame where
+  =docs/android.md= says to save what must not be lost
+- =android/image.lisp:12-22= /suspicion/: what is put right for 32 bits returned without a sign on ARM is put right for
+  Android only. A desktop on arm64 has the same SBCL; =gl-create-shader=, =gl-create-program= and
+  =sdl-get-primary-display= are the ones it could strike
+- =src/font.lisp:14= /suspicion/: the table of advances is synchronized only with SBCL, and ECL on Android has threads
+- /Not settled:/ whether =+id-mask+= has the value of this machine or of the target when =ecl/compile.lisp= loads =core.lisp=
+
+** The rule about foreign code
+- =src/ui/core.lisp:129-133= has =ffi:c-inline= for ECL, and =src/foreign.lisp:86= calls =sdl-gl-get-proc-address=.
+  AGENTS.md and design.md name the files that may have foreign code, and these are not among them. Move them, or name them
+
+* Acceptance criteria
+- The page is tried with two buttons and two fingers in =just test-web=, or by hand
+- An app saves its canvas in the frame of =(:background)=, tried in the emulator
+- AGENTS.md and design.md are true of where foreign code is
+- =just check= passes
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../docs/web.md][docs/web.md]], [[file:../docs/android.md][docs/android.md]], [[file:../design.md][design.md]], "Foreign code"
+- [[file:../src/sdl.lisp][src/sdl.lisp]], [[file:../web/raclette.js][web/raclette.js]]

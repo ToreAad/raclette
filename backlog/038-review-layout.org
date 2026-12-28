@@ -1,0 +1,61 @@
+#+TITLE: 038 What a review found: the layout
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Layout
+:DEPENDS: 009
+:CREATED: 2026-12-28
+:END:
+
+* Goal
+Boxes are known apart, floats are where and as large as they were asked to be, and scrolling is remembered.
+
+Found by the review of 2026-12-28, which read all of =src/=, =web/=, =ecl/=, =android/= and the examples. Each defect was
+shown by running it in a window in memory unless it says /read/.
+
+* Scope
+** Ids
+- =src/layout.lisp:89, 98=: the id of a box without a name is =31 * parent + n=, so child n+31 of one box is child n of the
+  next. In a column of 40 rows beside another, row 32 of the first is hovered when row 1 of the second is. Clay hashes
+  (=Clay__HashNumber=)
+- =src/layout.lisp:93=: =named-id= uses =sxhash=, which in SBCL leaves out what comes after the fourth element of a list. So
+  =(list :table "users" :row row :cell column)= gives all cells of a row one memory, and two scrolling boxes so named scroll
+  together
+- The same id twice is not noticed: two buttons with one label share hover. Clay says so when it happens
+- =src/layout.lisp:489-490=: the form after =:id= is evaluated twice
+
+** Floats
+- =src/layout.lisp:279-285, 232, 146=: a float with =:height (:percent n)= is 0 high, since =fit-item= sets a percent back to
+  0 and only =:grow= is put right afterwards
+- =src/layout.lisp:127, 438=: of two floats with the same z the one made first is on top, and both say they are hovered. In
+  Clay the later is on top
+- =src/layout.lisp:276, 291-292=: =:to= with the name of a floating box fastens to the root and says nothing, since
+  =find-item= looks only among children
+- =src/layout.lisp:442=: a float whose parent is scrolled out of a clipping box is still drawn, outside the box. In
+  =examples/page.lisp= at 920 by 420 the badge "reading" lands on the heading. Clay has =clipTo= for this; here it cannot be
+  asked for
+
+** Text and sizes
+- =src/layout.lisp:226-229=: text with =:wrap nil= and a newline in it is one line high but drawn as several, over what
+  follows
+- =src/layout.lisp:130, 186=: =(:grow 300 100)= is 100 wide alone in a box of 400, and 300 in a box of 50
+- =src/layout.lisp:154=: =:aspect 0= divides by zero; in Clay 0 means none
+
+** Scrolling
+- =src/layout.lisp:299-306, 445-449=: a scrolling box inside a box that is out of view forgets how far it scrolled after 600
+  frames, since only a box that is drawn is marked as still there
+- =src/layout.lisp:397-406, 443=: two =with-layout= in one frame, which =:id= is for, do not work with a finger or with
+  floats. A pull of 60 scrolls 10 if the other layout comes after and 146 if it comes before, where 78 is right; and a float
+  in the first no longer hides what is under it, since =*top*= is that of the last
+- =src/layout.lisp:383-420=: over a strip that scrolls sideways inside a page that scrolls down, neither the wheel nor a
+  finger reaches the page. The innermost box with room takes all, and =pull-box= does not look at which way the finger goes
+
+* Acceptance criteria
+- Each defect has a test in the suite =boxes=
+- =docs/layout.md= says what was decided where the layout now differs from Clay
+- =just check= passes
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../src/layout.lisp][src/layout.lisp]], [[file:../docs/layout.md][docs/layout.md]], =reference/clay/clay.h=

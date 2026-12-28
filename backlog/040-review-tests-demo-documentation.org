@@ -1,0 +1,39 @@
+#+TITLE: 040 What a review found: tests, the demo and the guides
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Documentation and examples
+:DEPENDS: 007 010 011
+:CREATED: 2026-12-28
+:END:
+
+* Goal
+Every widget is in the demo and in =docs/ui.md= and has a test that uses it, as AGENTS.md asks, and what the guides show runs.
+
+Found by the review of 2026-12-28.
+
+* Scope
+- No test uses these with the mouse or keyboard: =text-area=, =drag=, =link=, =small-button=, =invisible-button=,
+  =image-button=, =do-visible-rows=, =inspect-object=, =hint= and =tooltip=, =plot-lines= and =plot-bars=. =arrow-button= and
+  =color-picker= are reached only through =number-field= and =color-field=
+- Not in =src/ui/demo.lisp=, which says it shows every widget: =heading=, =value-text=, =small-button=, =arrow-button=,
+  =invisible-button=, =image=, =image-button=, =do-visible-rows=, =main-menu-bar=; =color-picker= and =tooltip= only through
+  others
+- Not in =docs/ui.md=: =tooltip=, =spacing=, =gap=, =menu-bar=, =scroll-to=, =scroll-to-here=
+- =docs/drawing.md:93=: =(rl:draw-text "Sure? Y or N" 20 20)= has no colour, which =draw-text= needs. The test of the
+  documentation compiles =sure-p= but does not call it, and does not mind the warning. A warning about the number of
+  arguments in a block should fail the test
+- =examples/signals.lisp:57, 65-66=: the second time Signals is opened it shows what the first time left. =main= does not
+  empty the columns, =elapsed-time= begins at 0 again, and =plot= looks for an x by halving
+- =the-demo-needs-no-mouse= types six digits in one event, which hid that the field cannot be typed in (037). A test types
+  one key a frame
+
+* Acceptance criteria
+- A test fails if an exported widget is missing from the demo
+- =just check= passes, and =just pictures= shows the demo with what was added
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../AGENTS.md][AGENTS.md]], "Tests and documentation"
+- [[file:../src/ui/demo.lisp][src/ui/demo.lisp]], [[file:../docs/ui.md][docs/ui.md]], [[file:../tests/tests.lisp][tests/tests.lisp]]

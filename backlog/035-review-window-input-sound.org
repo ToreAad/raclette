@@ -1,0 +1,63 @@
+#+TITLE: 035 What a review found: the window's loop, input and sound
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Foundation
+:DEPENDS: 005 024 028
+:CREATED: 2026-12-28
+:END:
+
+* Goal
+The loop does what its docstrings say in every way of running it, and what two threads or two windows share is safe.
+
+Found by the review of 2026-12-28, which read all of =src/=, =web/=, =ecl/=, =android/= and the examples. Each defect was
+shown by running it in a window in memory unless it says /read/.
+
+* Scope
+** Jobs and errors
+- =src/window.lisp:223-225, 322=: a job from =call-in-window= that signals has none of =retry-frame=, =skip-frame= and
+  =close-window=, and the jobs behind it are dropped, since the list was taken already
+- =src/window.lisp:385-387, 143-145=: =*jobs*= is not emptied when the window closes. =(call-in-window #'close-window)= that
+  comes a moment too late closes the next window after one frame
+- =src/window.lisp:329-330=: =save-screenshot= to a place that cannot be written signals outside the restarts too, and the
+  other paths are lost
+- =src/window.lisp:154-158, 377-378=: =request-frame= from another thread does nothing and says nothing, since =*window*= is
+  bound only in the thread of =run=. So a thread that has worked cannot wake an =:idle= window
+
+** Time
+- =src/window.lisp:355-356=: under =:idle= a quiet frame is stepped with a sixtieth of a second, and that is what
+  =elapsed-time= grows by: 0.037 after 1.02 s. A sixtieth is right for =frame-time=, not for the clock
+- =src/window.lisp:137-138=: =fps= is too low in the first 59 frames: 60, 30, 40, 45, 48, 50
+- =src/window.lisp:355=: the frame after two seconds in the debugger is told of the two seconds. Only =:foreground= and quiet
+  frames are levelled. This may be meant; decide and say so
+- =src/input.lisp:155-159=: =follow-finger= goes =dt * speed= and then slows, so a long frame makes a fling overshoot: 402
+  units in all at 60 frames a second, 683 with one frame of half a second first, 3600 with one of three seconds
+- =src/window.lisp:350= /read/: a paused voice may keep an =:idle= window drawing
+
+** Frames inside a frame
+- =src/window.lisp:398-404, 280, 329-331=: =frames-until= puts back only the draw list. The cursor and =expect-back= that
+  the frame around it asked for are gone afterwards, so on Android the back button would close the program; a screenshot it
+  asked for shows the frame inside; and =keep-picture= in the last frame inside keeps the frame around from being drawn
+- =src/window.lisp:263=, =src/atlas.lisp:51-53=: a frame inside can empty the atlas that the frame around still draws from,
+  which then shows scraps of other letters
+
+** Windows that are not to meet
+- =src/sound.lisp:34=, =src/window.lisp:250=: =*voices*= is one list for all windows. =play-sound= in a window in memory is
+  heard in the open one, and =(stop-sound t)= in a test silences the open program. Item 024 left it so; design.md, "What a
+  window keeps", says that neither sees the other
+- =src/window.lisp:304-308= /read/: =post-event= pushes without a lock, while the window takes the list with =shiftf=
+
+** Fingers
+- =src/input.lisp:94-97=: a finger is known if its x is not negative, so one that is left of the window loses its movement:
+  from x = -3, =(:mouse-move -3 150 0 40 :touch)= gives 0, 0. This is so where the window is a part of the screen
+
+* Acceptance criteria
+- Each defect has a test, or design.md says why it is as it is
+- =docs/drawing.md:318=, "no other thread to be careful with", is true or gone
+- =just check= passes
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../design.md][design.md]], "The window's loop" and "What a window keeps"
+- [[file:../src/window.lisp][src/window.lisp]], [[file:../src/input.lisp][src/input.lisp]], [[file:../src/sound.lisp][src/sound.lisp]], [[file:../src/own-loop.lisp][src/own-loop.lisp]]

@@ -1,0 +1,57 @@
+#+TITLE: 036 What a review found: files, formats and numbers
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Foundation
+:DEPENDS: 003 005
+:CREATED: 2026-12-28
+:END:
+
+* Goal
+A file that is damaged gives the condition made for it, and the small functions take the numbers AGENTS.md says they take.
+
+Found by the review of 2026-12-28, which read all of =src/=, =web/=, =ecl/=, =android/= and the examples. Each defect was
+shown by running it in a window in memory unless it says /read/.
+
+* Scope
+** Damaged files
+- =src/truetype.lisp:79-102, 120-153, 163-181, 256-260=: a font that is cut short or has one octet changed never gives
+  =bad-font=. It gives an invalid index, in =load-font= or later when a glyph is drawn or measured, a division by zero, a
+  full heap in =rasterize-glyph=, or ten seconds of work. Nothing compares an offset with the length of the data. For a page
+  and Android the code is compiled at safety 0, where such a read is not checked at all /read/
+- =src/png.lisp:70=, =src/deflate.lisp:149=: a PNG of 78 octets that says it is 30000 by 30000 fills the heap, since =inflate=
+  makes room for all of it first
+- =src/png.lisp:123, 62=: a sound PNG of 1000 by 40000 is unpacked whole and then gives a type error from =make-image=; a
+  bit depth that is not 1, 2, 4, 8 or 16 gives a type error; a =tRNS= chunk too short for the kind of colour an invalid index
+  (=src/png.lisp:95=). None is =bad-image=
+- =src/sound.lisp:152, 157-160, 168=: a WAV cut inside a =fmt= chunk that is not at offset 12, or inside an extensible one,
+  gives an invalid index; a rate of 0 a division by zero; and a sound file of exactly 44 bytes, with no samples, is refused
+  as "not a WAV file". None is =bad-sound=
+
+** Read wrong
+- =src/png.lisp:93-95, 79=: in a PNG of 16 bits the transparent colour is known by its high octets only, so =#x5A36= is
+  clear when the key is =#x5A37=
+- =src/font.lisp:198= against =:61=: =draw-text= draws the box of the missing glyph for a tab and for a carriage return,
+  though a tab is measured as four spaces. Text with the line ends of Windows has a box at the end of each line
+- =src/atlas.lisp:65-68=, =src/font.lisp:111=: a glyph wider than 1023 pixels, as U+FDFD at size 120, is never drawn, and the
+  atlas is emptied in every frame, so every letter is drawn anew each frame. While the atlas is full, sprites that did fit
+  are not remembered either
+
+** Numbers
+- =src/image.lisp:53-63, 118, 39, 83, 128=: =pixel=, =(setf pixel)=, =blit=, =crop-image=, =make-image= and =resize-image= take
+  only integers: =(pixel image (mouse-x) (mouse-y))= signals. AGENTS.md says public functions take any real.
+  =(resize-image image 0 0)= divides by zero
+- =src/geometry.lisp:168=: =mat4-invert= signals only for an exact zero, so of most matrices without an inverse it returns
+  numbers around 1e14, against its docstring
+- =src/geometry.lisp:227=: =segment-intersection= returns nil for two segments that lie on each other, though they meet.
+  With integers it returns rationals, as do =lerp= and =remap=: =(lerp 0 10 1/3)= is =10/3=
+
+* Acceptance criteria
+- A damaged file of each kind gives its own condition in a test, and quickly
+- Each of the others has a test
+- =just check= passes
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../src/truetype.lisp][src/truetype.lisp]], [[file:../src/png.lisp][src/png.lisp]], [[file:../src/sound.lisp][src/sound.lisp]], [[file:../src/image.lisp][src/image.lisp]], [[file:../src/geometry.lisp][src/geometry.lisp]]

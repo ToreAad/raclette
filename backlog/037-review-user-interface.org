@@ -1,0 +1,87 @@
+#+TITLE: 037 What a review found: the user interface
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: User interface
+:DEPENDS: 006 007 008 012 014
+:CREATED: 2026-12-28
+:END:
+
+* Goal
+Widgets do what their docstrings say at the edges too, and the interface forgets what is gone.
+
+Found by the review of 2026-12-28, which read all of =src/=, =web/=, =ecl/=, =android/= and the examples. Each defect was
+shown by running it in a window in memory unless it says /read/. Those of the interface that a user meets first are in 033.
+
+* Scope
+** Numbers
+- =src/ui/widgets.lisp:366, 348=, called from =:390, :431=: limits are held to when nothing was done, and not when only one
+  is given. =(slider "s" v 0 10)= with 15 sets it to 10 and returns true in the first frame, and =1/3= becomes =0.33333334=;
+  =(slider "s" v 10 0)= cannot be moved; =(drag "d" v :low 0)= goes below 0 by the arrows and by typing, as does
+  =number-field=. Only the mouse keeps to one limit
+- =src/ui/widgets.lisp:347= against =:354=: with a string for =:format=, beginning to type rounds the value to three
+  decimals and reports a change, with nothing typed
+- =src/ui/widgets.lisp:390=: the arrow keys do not know =:logarithmic=. From 100 on a slider from 1 to 10000, Left goes to 1,
+  and nothing between 1 and 101 can be reached by keyboard
+- =src/ui/widgets.lisp:745-751=, =:496-499=: the field of hexadecimal digits in the colour picker cannot be typed in one key
+  a frame, as a keyboard does, since the text is made anew from the colour unless it is of full length. The test sends all
+  six in one event
+
+** Widgets
+- =src/ui/widgets.lisp:772, 810=: =tree-node= and =section= set the pane's widest place to their own, with =min=, so a
+  window or popup that fits its contents cuts off a wider widget above them. =selectable= keeps the old value
+- =src/ui/table.lisp:63-66=: dragging the edge of a column after the number of columns changed under the same name signals
+  an invalid index (more columns) or does nothing for ever (fewer)
+- =src/ui/select.lisp:72-82, 37-42=: the box drawn with the mouse remembers places in the sequence, and signals if the
+  sequence shrinks while it is drawn. With a count for the items the place gets indexes that are no more
+- =src/ui/menu.lisp:80-81=, =src/ui/pane.lisp:208-211=: a submenu near the right edge is pushed back into the window and so
+  opens under the pointer, on top of its parent, and the click that opened it chooses its first item. It should open on the
+  other side
+- =src/ui/pane.lisp:661-663=, =src/ui/core.lisp:416-418=: the time of hovering is counted for the hot widget only, so
+  =(item-hovered-p :after n)= and =hint= never come true for text, images, groups and disabled widgets. The example in
+  =docs/ui.md= has a hint after a disabled button
+- =src/ui/pane.lisp:129-131=: =child= with =:fit t= takes only a positive number for =:height=, though its docstring allows a
+  negative one and =:fill=: -30 gives a child -30 high, =:fill= a type error
+- =src/ui/pane.lisp:188=: =do-visible= near the end of a million lines steps by 24, 22, 24, 22 instead of 23, since the places
+  are single floats. Its docstring and =docs/ui.md:198= promise a million
+- =src/ui/pane.lisp:184=: =do-visible ... :height 0= under =:gap-y 0= divides by zero
+- =src/ui/edit.lisp:152-153=: Ctrl+C in a =:password= field puts the secret on the clipboard
+- =src/ui/edit.lisp:143=: Ctrl+V with nothing on the clipboard deletes what is selected
+- =src/ui/inspect.lisp:31=: a vector with a fill pointer shows all it has room for: 16 parts for a length of 2
+- /Not looked into:/ the inspector takes about a second a frame on a string of a megabyte
+
+** Panes and the dock
+- =src/ui/pane.lisp:6-12, 579=: panes are never forgotten. =begin-ui= prunes only the order; =ui-panes= keeps every pane, each
+  root with its draw list, and the pane's name holds the =:id= object, so its number in the weak table stays too. 500 windows
+  shown for two frames each leave 501 panes and 19.9 MB. So for every popup, combo list and child under a =with-id= of an
+  object. =ui-memory= is not pruned either /read/
+- =src/ui/dock.lisp:359-368=: =save-layout= signals =print-not-readable= when a window's =:id= is an object
+- =src/ui/dock.lisp:365-367, 236-237=, =src/ui/pane.lisp:342-345=: a saved layout does not bring back a collapsed window (it
+  is a title bar that is "not collapsed", 29 high), nor where a window that fits its contents was, nor a dock that the user
+  emptied: =dock-space :layout= docks everything again
+- =src/ui/dock.lisp:209-211, 199=: a tab dragged past one of another width is swapped back and forth in every frame while
+  the mouse is still
+- =src/ui/dock.lisp= (=undock=): when the front tab is torn off, no window of that leaf is drawn for one frame, since the next
+  tab is taken from =leaf-seen=, which still has the one removed
+- =src/ui/pane.lisp:326-332=: a =:fixed= window without =:x= and =:y= is placed anew in every frame by how many panes there
+  are, so it jumps when any pane is first made, such as its own tooltip
+- =src/ui/pane.lisp:609-613=: the wheel goes to a nested pane wherever its whole rectangle is, also where it is clipped away
+  under the title of its window
+- =src/ui/pane.lisp:684=: =*pane*= is not kept by window, so =(with-image ... (with-ui ...))= inside the body of a window
+  signals "WITH-UI is inside another WITH-UI"
+- =src/ui/pane.lisp:587= /read/: the Escape that calls off a drag also takes the keyboard's ring away, against the comment
+
+** Ids and style
+- =src/ui/core.lisp:143-144=: =(make-id :a)= is =(make-id 'a)=, since =sxhash= of a symbol goes by its name, and =(make-id 1)= is
+  =(make-id (+ 1 (expt 2 32)))=. The docstring says they are the same when they are =equal=
+- =src/ui/style.lisp=: a double float for a measure, as =:gap-y 6d0=, is a type error in =place-item=
+
+* Acceptance criteria
+- Each defect has a test that uses the widget with the mouse or keyboard, or a sentence in its docstring that makes it right
+- =just check= passes, and the pictures are as they were
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../design.md][design.md]], "The user interface"
+- [[file:../docs/ui.md][docs/ui.md]], [[file:../src/ui/widgets.lisp][src/ui/widgets.lisp]], [[file:../src/ui/pane.lisp][src/ui/pane.lisp]], [[file:../src/ui/dock.lisp][src/ui/dock.lisp]]

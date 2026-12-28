@@ -1,0 +1,83 @@
+#+TITLE: 034 What a review found: drawing and the two renderers
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Drawing
+:DEPENDS: 002 005 016 023
+:CREATED: 2026-12-28
+:END:
+
+* Goal
+What is drawn is what was asked for, and the two renderers agree on it.
+
+Found by the review of 2026-12-28, which read all of =src/=, =web/=, =ecl/=, =android/= and the examples. Each defect was
+shown by running it in a window in memory unless it says /read/.
+
+* Scope
+** Where the software renderer and OpenGL differ
+- =src/software.lisp:355=: lines in space come out dotted, since a line takes at most 20000 steps and is not cut to the picture
+  first. =(with-camera-3d ((make-camera)) (draw-grid 100 1))= has 544 pixels where OpenGL has 5407
+- =src/software.lisp:30-40=: the software renderer cuts at the near plane only. A cube beyond =:far= is drawn, though
+  =make-camera= says it is not
+- =src/software.lisp:115-117=: =fix256= holds each coordinate within a million pixels, which moves or flattens a triangle
+  that reaches farther, as a thin line under =(with-transform (:scale 1000) ...)=
+- =src/gl.lisp:338= against =src/image.lisp:104-116=: on a canvas cleared to =+blank+=, OpenGL blends the colour into the clear
+  ground and darkens it (=BF7F7F= for half-clear red, then drawn on white), and software does not (=FF7F7F=). So every smooth
+  edge on such a canvas has a dark rim with OpenGL
+- =src/software.lisp:153=: under =:replace= the triangles skip pixels whose alpha is 0, where rectangles and OpenGL write them.
+  A clear image turned 10 degrees erases in OpenGL and not in software
+- /Not looked at:/ the depth buffer of OpenGL lasts from frame to frame, and the software has a new one each frame
+
+** Wrong in both
+- =src/software.lisp:88-91=, =src/gl.lisp:340=: =:multiply= brightens wherever the source is not opaque, as it counts
+  =d*(s + 1 - a)= where =d*(s*a + 1 - a)= is meant. Half-clear white on =#x64= gives =#x95=, and text gets a bright box
+  around each letter, since the atlas is clear white
+- =src/draw-list.lisp:237-243=: =clip-to= transforms two opposite corners only. A clip inside a rotation of 45 degrees shows
+  nothing, and of 30 degrees less than half
+- =src/shapes.lisp:381-384, 455-462, 492-496, 508-514, 356-361=: an outline thicker than half the shape is not a line just
+  inside the edge. A circle of radius 10 is filled at =:outline 19= and gone at 20; a rectangle of 100 by 20 with
+  =:outline 40= paints 4000 pixels outside itself; an ellipse likewise. Between half and the whole of the short side a
+  see-through colour is laid in layers
+- =src/shapes.lisp:221-230, 356-361=: a filled shape thinner than a pixel is drawn a pixel wide and opaque, since the inner
+  points move in half a rim however thin it is. A pie slice of 0.01 degrees is a solid line, and of 0 degrees nothing
+- =src/shapes.lisp:218, 301, 348=: shapes return early for a colour whose alpha is 0, so under =:replace= a clear circle,
+  rounded rectangle, triangle or line erases nothing, though a rectangle does
+- =src/shapes.lisp:283-286, 240-257, 212-238=: a see-through stroke is laid twice at a corner sharper than about 45 degrees;
+  a closed path of two points is drawn twice; and the bridge to a hole in a filled path leaves a hairline at 75 %, since both
+  sides of it get a rim (the path of =tests/tests.lisp:109=)
+- =src/shapes.lisp:89-100=: =(draw-rectangle 50 40 -30 -20 c :radius 5)= turns its corners outward
+
+** On the graphics card
+- =src/gl.lisp:298-303= /read/: =(setf image-filter)= reaches the card only when the pixels change, since the filter is set in
+  the upload. The software renderer reads it at each draw
+- =src/gl.lisp:169-208, 378-381= /read/: a shader that becomes garbage keeps its program while the window lives, so
+  =(with-shader ((make-shader "...")) ...)= in a frame leaks one a frame. After an error in the fragment part the vertex part
+  is not deleted, nor the program after one in linking, and that again at each =retry-frame=. Uniforms stay in the program:
+  after =(with-shader (s :strength 2) ...)= a later =(with-shader (s) ...)= still draws with 2
+
+** In space
+- =src/models.lisp:235-240, 259=: =load-mesh= takes indices counted from the end against the whole file, where OBJ counts from
+  the points read so far, and it knows a corner by its text. Two blocks of three points, each followed by =f -3 -2 -1=, give
+  three points and the same triangle twice
+- =src/models.lisp:135=: =draw-sphere= with =:slices 0= or =:rings 0=, and =draw-cylinder= with =:slices 0=, signal
+  =(/ 0.0 0.0)=; =draw-cylinder= with =:slices 1= a type error (=src/models.lisp:83, 160-163=)
+- =src/models.lisp:202-204=: =draw-mesh ... :image= on a mesh without coordinates, as from an OBJ with no =vt=, signals an
+  invalid index
+- =src/models.lisp:313=: after =(orbit-camera c :zoom 0)= every later =orbit-camera= signals =(/ 0.0 0.0)=
+- =src/models.lisp:287-293=: =ray-hits-sphere= takes the direction to be of length one and does not say so. With (0 0 -2) it
+  finds a ball that the ray misses. =ray-hits-cube= is right with the same ray
+- =src/geometry.lisp:129-137=: a camera straight above its target, with the up it has when none is given, draws nothing and
+  says nothing
+- =src/software.lisp:59, 333-335=: =(draw-image (make-image 0 0) 10 10 :width 20 :height 20)= signals an invalid index in the
+  renderer at the end of the frame, not where it was called
+
+* Acceptance criteria
+- Each defect has a test, or a scene in =tests/gl.lisp= where it is about OpenGL
+- The pictures in =docs/images= are as they were, but where one showed a defect
+- =just check= passes
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../design.md][design.md]], "The draw list" and "Two renderers"
+- [[file:../src/shapes.lisp][src/shapes.lisp]], [[file:../src/software.lisp][src/software.lisp]], [[file:../src/gl.lisp][src/gl.lisp]], [[file:../src/models.lisp][src/models.lisp]]
