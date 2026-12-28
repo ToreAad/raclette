@@ -32,6 +32,8 @@ each a second."
     (format stream "~,2F s" (sound-seconds sound))))
 
 (defvar *voices* '() "The voices that are playing.")
+(defvar *voices-lock* (bt:make-lock "raclette voices")
+  "Held while *VOICES* is changed: a REPL may start a sound while the window mixes.")
 (defvar *volume* 1.0 "The loudness of everything, 0 to 1.")
 (defvar *sound-ahead* 0.06
   "How many seconds of sound wait to be heard, at least. More keeps the sound whole when a
@@ -53,7 +55,7 @@ frame takes long; less lets a sound be heard sooner after PLAY-SOUND.")
   "A sound that FUNCTION makes while it plays, for music or a synthesizer. FUNCTION, of no arguments,
 returns the next samples, as many as it likes, or nil when the sound is over: a vector of numbers from
 -1 to 1, or of the type (signed-byte 16). RATE is how many there are a second. With 2 CHANNELS, left
-and right come in turn. The function is called between frames, in the thread of the window, and may
+and right come in turn, so there is an even number of them. The function is called between frames, in the thread of the window, and may
 use the same vector each time. A stream is heard once, so play it once."
   (check-type rate (integer 1 1000000))
   (check-type channels (integer 1 2))
@@ -89,10 +91,17 @@ use the same vector each time. A stream is heard once, so play it once."
              (copy vector real 0 (/ (f32 sample) scale))))))
     (setf (sound-stream-count stream) (+ (sound-stream-count stream) count))))
 
+(defun whole-block (stream block)
+  "BLOCK, which the function of STREAM returned, if it has as many samples for the right as for the left."
+  (when (and (= 2 (sound-stream-channels stream)) (oddp (length block)))
+    (error "The function of ~S returned ~D samples. With two channels, left and right come in turn."
+           stream (length block)))
+  block)
+
 (defun fill-stream (stream count)
   "Have COUNT pairs of samples wait in STREAM, or fewer if it ends."
   (loop until (or (sound-stream-over stream) (>= (sound-stream-count stream) count))
-        do (let ((block (restart-case (funcall (sound-stream-function stream))
+        do (let ((block (restart-case (whole-block stream (funcall (sound-stream-function stream)))
                           (end-sound () :report "End the sound that this function makes." nil))))
              (if (plusp (length block))
                  (add-block stream block)
@@ -190,14 +199,15 @@ more, of which the first two are kept."
   "Start SOUND and return its voice, which can be changed while it plays. LOOP
 plays it over and over, until STOP-SOUND; a stream goes on by itself."
   (let ((voice (make-voice :sound sound :volume volume :pan pan :pitch pitch :loop loop)))
-    (push voice *voices*)
+    (bt:with-lock-held (*voices-lock*) (push voice *voices*))
     voice))
 
 (defun stop-sound (what)
   "Stop WHAT: a voice, or a sound and with it all voices that play it, or T for all."
-  (setf *voices* (remove-if (lambda (voice)
-                              (or (eq what t) (eq voice what) (eq (voice-sound voice) what)))
-                            *voices*))
+  (bt:with-lock-held (*voices-lock*)
+    (setf *voices* (remove-if (lambda (voice)
+                                (or (eq what t) (eq voice what) (eq (voice-sound voice) what)))
+                              *voices*)))
   nil)
 
 (defun playing-p (what)
@@ -265,8 +275,12 @@ place after the last, or nil if the sound ended."
   "The next FRAMES pairs of samples of everything that plays."
   (let ((buffer (make-f32-vector (* 2 frames))))
     (declare (type f32-vector buffer))
-    (setf *voices* (remove-if-not (lambda (voice) (or (voice-paused voice) (mix-voice voice buffer frames)))
-                                  *voices*))
+    ;; The function of a stream, or another thread, may start and stop voices meanwhile. So those that
+    ;; ended are taken out of the list as it is afterwards, and the lock is not held while mixing.
+    (let ((over (remove-if (lambda (voice) (or (voice-paused voice) (mix-voice voice buffer frames))) *voices*)))
+      (when over
+        (bt:with-lock-held (*voices-lock*)
+          (setf *voices* (remove-if (lambda (voice) (member voice over)) *voices*)))))
     (dotimes (i (length buffer) buffer)
       (let ((sample (aref buffer i)))
         (declare (type single-float sample))

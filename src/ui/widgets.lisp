@@ -255,12 +255,12 @@ In a popup that closes it, unless CLOSE is nil."
 (defun %combo (label value choices key test width placeholder)
   (let* ((id (make-id label)) (popup-id (make-id :popup id)) (width (resolve-width width))
          (height (field-height)) (open (find-popup popup-id))
-         (found (find value choices :test test)) (result value) (picked nil))
+         (found (position value choices :test test)) (result value) (picked nil))
     (multiple-value-bind (x y) (place-item width height)
       (multiple-value-bind (clicked hovered held) (interact id x y width height)
         (draw-button-ground x y width height (or hovered open) held :field)
         (draw-keyboard-ring id x y width height)
-        (put-text (fit-text (if (or found (member value choices :test test)) (princ-to-string (funcall key value)) placeholder)
+        (put-text (fit-text (if found (princ-to-string (funcall key value)) placeholder)
                             (- width height (style :field-x)))
                   (+ x (style :field-x)) (+ y (style :field-y)) (ink (if found :text :text-dim)))
         (draw-arrow (- (+ x width) height) y height :down (ink :text-dim))
@@ -320,7 +320,12 @@ KEY returns what to show for a choice."
 
 (defun like (number model)
   "NUMBER as the same kind of number as MODEL."
-  (etypecase model (integer (round number)) (ratio (rational number)) (float (coerce number (type-of model)))))
+  (etypecase model
+    (integer (round number))
+    (ratio (rational number))
+    ;; What is typed may be larger than a float can be.
+    (float (let ((most (if (typep model 'double-float) most-positive-double-float most-positive-single-float)))
+             (coerce (rl:clamp number (- most) most) (type-of model))))))
 
 (defun number-kind (value low high)
   "A number of the kind that VALUE is to have: whole only if the limits are too."

@@ -57,7 +57,8 @@ and returns at once.")
   (posted '() :type list)               ; events from POST-EVENT, the last one first
   (own-loop nil)                        ; opened by OPEN-WINDOW, not RUN
   (fps nil) (idle nil)                  ; as given to RUN
-  (stepped 0d0 :type double-float))     ; when the last frame began
+  (stepped (now) :type double-float)    ; when the last frame began
+  (shown (now) :type double-float))     ; when it was last shown, if it is from OPEN-WINDOW
 
 (defvar *window* nil "The window that is open, or nil.")
 (defvar *drawing* nil "The window that a frame is being drawn of, or nil.")
@@ -296,6 +297,11 @@ FUNCTION can be put right while the window waits."
         (setf (win-closing window) t)
         (return nil)))))
 
+(defun take-screenshots (window)
+  "Write the pictures that SAVE-SCREENSHOT asked for. This is before the picture is shown: afterwards it may be gone."
+  (dolist (path (shiftf (win-screenshots window) '()))
+    (save-image (backend-read (win-backend window) nil) path)))
+
 (defun new-events (window seconds)
   "What happened to WINDOW since the last call, waiting up to SECONDS for something."
   (let ((posted (reverse (shiftf (win-posted window) '()))))
@@ -324,11 +330,8 @@ RETRY-FRAME, SKIP-FRAME and CLOSE-WINDOW."
                (cond ((win-unchanged window)
                       ;; Showing a picture is what waits for the screen, and now there is none to show.
                       (backend-rest (win-backend window) 0.008))
-                     (t
-                      ;; Screenshots are taken before the picture is shown: afterwards it may be gone.
-                      (dolist (path (shiftf (win-screenshots window) '()))
-                        (save-image (backend-read (win-backend window) nil) path))
-                      (backend-show (win-backend window)))))
+                     (t (take-screenshots window)
+                        (backend-show (win-backend window)))))
              (pump-sound window)
              (incf (win-frames window))))
       (call-with-kept #'draw window))
@@ -353,9 +356,10 @@ true until the window closes. FPS and IDLE are as for RUN."
             (when (or (not quiet) events (plusp (win-wanted window)) *jobs*)
               ;; While another program had the screen, no time went by for this one.
               (let* ((time (now)) (dt (- time (shiftf (win-stepped window) time))) (away (find :foreground events :key #'first)))
+                ;; A frame that was asked for is this one, and what this one asks for is the next.
+                (when (plusp (win-wanted window)) (decf (win-wanted window)))
                 (step-window window function events (if (or quiet away) (/ 60d0) dt)))
-              (decf settling)
-              (when (plusp (win-wanted window)) (decf (win-wanted window)))))))
+              (decf settling)))))
       (not (win-closing window)))))
 
 (defun run (function &key (title "raclette") (width 800) (height 450) (resizable t) fps (vsync t) idle

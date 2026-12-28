@@ -246,6 +246,15 @@ scrolled away, take the keyboard to what is nearest to where it was."
         (activate-keyboard (and near (stop-id near)) :shown t)))
     (setf (ui-last-stop ui) (find-stop (ui-keyboard ui)))))
 
+(defun leave-what-is-behind-a-dialog ()
+  "Take the keyboard from a widget that a dialog is in front of: nothing there can be used until it closes."
+  (let* ((ui *ui*) (modal (find-if #'popup-modal (ui-popups ui) :from-end t)) (pane (and modal (popup-pane modal)))
+         (here (find-stop (ui-keyboard ui))))
+    ;; A dialog is hidden in its first frame, and after that the keyboard has had its chance to go into it.
+    (when (and pane here (= (pane-frame pane) (ui-frame ui)) (not (pane-hidden pane))
+               (< (pane-depth (stop-root here)) (pane-depth pane)))
+      (activate-keyboard nil))))
+
 (defun move-keyboard ()
   "Do what the keys that move the keyboard say, at the end of a frame."
   (let* ((ui *ui*) (here (find-stop (ui-keyboard ui))) (alt (note-alt)) (back (rl:key-down-p :shift))
@@ -268,4 +277,5 @@ scrolled away, take the keyboard to what is nearest to where it was."
                        ((and here (keyboard-used-p)) (go-with-arrow here key))
                        ;; A popup that the mouse opened can be gone on with from the keyboard.
                        ((and (null here) (top-popup)) (go-to-next nil (eq key :up)))))))
+      (leave-what-is-behind-a-dialog)
       (keep-keyboard))))

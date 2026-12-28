@@ -21,7 +21,7 @@
 vector of octets. FALLBACK is a font to take missing characters from."
   (multiple-value-bind (name data)
       (if (typep source '(or string pathname))
-          (values (pathname-name source) (read-file-bytes source))
+          (values (pathname-name (file-path source)) (read-file-bytes source))
           (values "font" (coerce source 'u8-vector)))
     (let ((font (%make-font name (parse-typeface data))))
       (setf (font-fallback font) fallback)

@@ -71,9 +71,18 @@ foreign libraries, which are many."
                            :element-type (array-element-type vector))
                vector)))
 
+(defun file-path (path)
+  "PATH as the pathname of one file. A name may have [, * or ? in it, as NotoSans[wght].ttf has, and
+a string with those would be read as a pattern for many files."
+  #+sbcl (let ((read (and (stringp path) (ignore-errors (pathname path)))))
+           (cond ((not (stringp path)) path)
+                 ((and read (not (wild-pathname-p read))) read)
+                 (t (sb-ext:parse-native-namestring path))))
+  #-sbcl path)
+
 (defun read-file-bytes (path)
   "The contents of the file PATH as a vector of octets."
-  (with-open-file (in path :element-type 'u8)
+  (with-open-file (in (file-path path) :element-type 'u8)
     (let ((bytes (make-u8-vector (file-length in))))
       (read-sequence bytes in)
       bytes)))

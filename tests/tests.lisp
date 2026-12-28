@@ -440,6 +440,42 @@ layout remember belongs to the window, so that is where to ask for it."
     (is (every (lambda (sample) (= 1.0 sample))
                (mixed (rl:make-sound-stream (constantly left-and-right) :channels 2) 200)))))
 
+(test voices-start-and-stop-while-sound-is-mixed
+  ;; As the function of a stream may do when it ends.
+  (let* ((rl::*voices* '()) (jingle (rl:tone 440 0.5)) (music (rl:tone 220 0.5)))
+    (rl:play-sound (rl:make-sound-stream (lambda () (rl:play-sound jingle) (rl:stop-sound music) nil)))
+    (rl:play-sound music :loop t)
+    (rl::mix-sound 100)
+    (is (rl:playing-p jingle))
+    (is (not (rl:playing-p music)))
+    (is (= 1 (length rl::*voices*)))))
+
+(test a-stream-of-two-channels-wants-pairs
+  (let ((rl::*voices* '()))
+    (rl:play-sound (rl:make-sound-stream (constantly (vector 0.5)) :channels 2))
+    (signals error (rl::mix-sound 100))
+    (handler-bind ((error (lambda (condition) (declare (ignore condition)) (invoke-restart 'rl::end-sound))))
+      (rl::mix-sound 100))
+    (is (null rl::*voices*))))
+
+(test a-file-may-have-brackets-in-its-name
+  (flet ((path (name) (concatenate 'string (namestring (uiop:temporary-directory)) name)))
+    (let ((picture (path "raclette test[1].png")) (font (path "raclette-test[wght].ttf"))
+          (image (rl:generate-image 3 3 (constantly rl:+red+))))
+      (unwind-protect
+           (progn
+             (rl:save-image image picture)
+             (is (equalp (rl:image-pixels image) (rl:image-pixels (rl:load-image picture))))
+             (with-open-file (out (rl::file-path font) :direction :output :if-exists :supersede :element-type '(unsigned-byte 8))
+               (write-sequence (rl::read-file-bytes (rl::asset "JetBrainsMono-Regular.ttf")) out))
+             (is (plusp (rl:text-width "a" :font (rl:load-font font)))))
+        (dolist (file (list picture font)) (ignore-errors (delete-file (rl::file-path file))))))))
+
+(test a-number-too-large-to-keep-is-not-read
+  (is (= 1500 (rl::parse-number "1.5e3")))
+  (signals error (rl::parse-number "1e3000000"))
+  (signals error (rl::parse-number "1e-3000000")))
+
 (test mistyped-events-are-errors
   (signals error (with-frames () nil (frames '((:mouse-wheel 0 1))))))
 
@@ -656,6 +692,121 @@ layout remember belongs to the window, so that is where to ask for it."
       (click-at (first at) (+ (second at) 34))
       (is (eq :a value))
       (is (subsetp '(:a :b :c) choices)))))
+
+(test a-combo-takes-a-vector-and-a-value-that-is-not-in-it
+  (let ((value nil) at)
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 10 :y 10 :width 300 :height 100)
+            (ui:combo nil value #("a" "b") :placeholder "Pick one")
+            (where at)))
+      (apply #'click-at at)
+      (frames () ())
+      (click-at (first at) (+ (second at) 34))
+      (is (equal "a" value)))))
+
+(test a-widget-that-is-disabled-while-held-lets-go
+  (let ((busy nil) (went 0) (other 0) (value 0.5) go there slider)
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 10 :y 10 :width 300)
+            (ui:with-disabled (busy)
+              (when (ui:button "Go") (incf went))
+              (where go)
+              (ui:slider "s" value 0 1)
+              (where slider))
+            (when (ui:button "Other") (incf other))
+            (where there)))
+      (frames (list (list* :mouse-move go)) '((:mouse-down :left)))
+      (setf busy t)
+      (frames () '((:mouse-up :left)) ())
+      (is (= 0 went))
+      (apply #'click-at there)
+      (is (= 1 other) "The mouse is free for other widgets.")
+      ;; A slider that is disabled while it is dragged stays where it is.
+      (setf busy nil)
+      (frames (list (list* :mouse-move slider)) '((:mouse-down :left)))
+      (setf busy t)
+      (let ((before value))
+        (frames (list (list :mouse-move (+ 40 (first slider)) (second slider))) '((:mouse-up :left)) ())
+        (is (= before value))))))
+
+(test a-list-that-goes-in-a-circle-can-be-an-id
+  (let ((circle (list 1 2 3)))
+    (setf (cdr (last circle)) circle)
+    (is (integerp (ui:make-id circle)))
+    (is (= (ui:make-id (list :row 1)) (ui:make-id (list :row 1))))
+    (is (/= (ui:make-id (list :row 1)) (ui:make-id (list :row 2))))
+    (with-frames ()
+        (ui:with-ui () (ui:window ("w" :x 10 :y 10 :width 300 :height 250) (ui:inspect-object circle :label "circle" :open t)))
+      (finishes (frames () ())))))
+
+(test the-parts-of-a-window-are-not-the-widgets-in-it
+  (let ((pressed '()) (places '()))
+    (with-frames (600 500)
+        (ui:with-ui ()
+          (ui:window ("w" :x 50 :y 50 :width 300 :height 400)
+            (dolist (direction '(:left :right))
+              (when (ui:arrow-button direction) (push direction pressed))
+              (where (getf places direction)))
+            (dolist (id '(:close :title :collapse :corner :bottom :scrollbar))
+              (when (ui:button (string-downcase id) :id id) (push id pressed))
+              (where (getf places id)))))
+      (let ((all '(:left :right :close :title :collapse :corner :bottom :scrollbar)))
+        (dolist (id all)
+          (destructuring-bind (x y) (getf places id)
+            ;; The mouse moves a little while the button is down, which would resize the window by an edge.
+            (frames `((:mouse-move ,x ,y)) '((:mouse-down :left)) `((:mouse-move ,(+ x 3) ,y)) '((:mouse-up :left)) ())))
+        (is (equal all (reverse pressed)))
+        (is (equal '(50.0 300.0) (in-frame (let ((pane (raclette.ui::find-window-pane "w")))
+                                             (list (raclette.ui::pane-x pane) (raclette.ui::pane-width pane))))))))))
+
+(test a-dialog-keeps-the-keyboard-from-what-is-behind-it
+  (let ((name "") (deleted 0) field)
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 20 :y 20 :width 300 :height 200)
+            (ui:text-field "name" name)
+            (where field)
+            (when (ui:button "Delete all") (incf deleted))
+            (when (ui:shortcut-p "F5") (ui:open-popup "Wait"))
+            (ui:modal ("Wait") (ui:text "Please wait..."))))
+      (apply #'click-at field)
+      (frames '((:text "a")) ())
+      (key :f5)
+      (frames () ())
+      (is (= 1 (in-frame (length (raclette.ui::ui-popups raclette.ui::*ui*)))))
+      (frames '((:text "b")) () '((:text "cd")) ())
+      (is (equal "a" name))
+      ;; Nor are buttons behind it pressed, or reached with Tab and the arrows.
+      (key :tab)
+      (key :down)
+      (key :space)
+      (key :return)
+      (is (= 0 deleted))
+      (is (null (keyboard-at))))))
+
+(test a-window-is-docked-where-no-docked-window-is-open
+  (let ((open t))
+    (with-frames (800 600)
+        (ui:with-ui ()
+          (ui:dock-space :layout '("a"))
+          (when open (ui:window ("a") (ui:text "a")))
+          (ui:window ("b" :x 100 :y 100 :width 200 :height 150) (ui:text "b")))
+      (setf open nil)
+      (frames () ())
+      ;; By its title onto the target in the middle.
+      (frames '((:mouse-move 200 110)) '((:mouse-down :left)) '((:mouse-move 300 200)) '((:mouse-move 400 300)) '((:mouse-up :left)) ())
+      (is (equal '("a" "b") (in-frame (ui:dock-layout)))))))
+
+(test a-number-larger-than-a-float-can-be-typed
+  (is (null (raclette.ui::read-real "1e3000000")))
+  (let ((value 1.0) at)
+    (with-frames ()
+        (ui:with-ui () (ui:window ("w" :x 10 :y 10 :width 300) (ui:drag "d" value) (where at)))
+      (frames (list (list* :mouse-move at)) '((:mouse-down :left 2)) '((:mouse-up :left)) ())
+      (finishes (frames '((:text "1e40")) ()))
+      (is (= most-positive-single-float value)))))
 
 (test menus-and-popups
   (let ((chosen nil) menu item)
@@ -1221,6 +1372,42 @@ layout remember belongs to the window, so that is where to ask for it."
     (is (funcall step))
     (is (not (funcall step)))
     (is (= 3 drawn))))
+
+(test a-frame-that-is-asked-for-is-drawn
+  ;; Nothing happens here, so under :IDLE a frame is drawn only because the one before asked for it.
+  (let* ((window (rl:make-offscreen-window 20 20)) (drawn 0) (ask t)
+         (step (rl::frame-stepper window (lambda () (incf drawn) (when ask (rl:request-frame))) nil t)))
+    (dotimes (i 10) (funcall step))
+    (is (= 10 drawn))
+    (setf ask nil)
+    (dotimes (i 5) (funcall step))
+    (is (= 11 drawn))))
+
+(test a-loop-of-ones-own-has-time-a-finger-pictures-and-jobs
+  (let ((window (rl:make-offscreen-window 40 40)) (done nil))
+    (uiop:with-temporary-file (:pathname path :type "png")
+      (rl:post-event window '(:mouse-down :left 1 :touch 10 10))
+      (rl:window-events window)
+      (rl:begin-drawing window)
+      (rl:with-drawing (window) (is (< (rl:frame-time) 0.5) "The first frame is not a long one."))
+      (rl:show-window window)
+      (sleep 0.02)
+      (rl:window-events window)
+      (rl:begin-drawing window)
+      (rl:with-drawing (window)
+        (rl:clear rl:+red+)
+        (is (< 0.01 (rl:elapsed-time) 1))
+        (is (< 0.01 (rl:frame-time) 1))
+        (is (< 0.01 (rl::finger-held) 1))
+        (rl:save-screenshot path))
+      (rl:show-window window)
+      (rl:with-drawing (window) (is (< 1 (rl:fps) 101)))
+      (is (= rl:+red+ (rl:pixel (rl:load-image path) 5 5)))
+      ;; Work for the window on the desktop is done when it asks for events.
+      (let ((rl::*open* window))
+        (rl:call-in-window (lambda () (setf done (rl:window-width))))
+        (rl:window-events window))
+      (is (eql 40 done)))))
 
 (test everything-exported-is-documented
   (dolist (package '(#:raclette #:raclette.ui #:raclette.layout))

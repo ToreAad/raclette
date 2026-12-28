@@ -24,6 +24,11 @@ last frame."
       (show-tab pane))
     nil))
 
+(defun part-id (part pane)
+  "The id of PART of PANE itself, a keyword such as :TITLE or :LEFT. It is not the id of a widget
+in the pane that is called the same."
+  (mix-id (make-id part (pane-id pane)) 6))
+
 (defun window-id (name)
   "The id of the window called NAME, which is the same wherever in the program it is."
   (make-id name (make-id :window +first-id+)))
@@ -86,7 +91,7 @@ at the bottom."
   "The bar at the right of PANE, which can be dragged. Returns its width."
   (let ((limit (scroll-limit pane)))
     (when (plusp limit)
-      (let* ((id (make-id :scrollbar (pane-id pane))) (size (f32 (style :scrollbar-size)))
+      (let* ((id (part-id :scrollbar pane)) (size (f32 (style :scrollbar-size)))
              (x (+ (pane-inner-x pane) (pane-inner-width pane))) (y (pane-inner-y pane)) (height (pane-inner-height pane))
              (thumb (max 24.0 (* height (/ height (pane-content-height pane))))) (track (- height thumb))
              (thumb-y (+ y (* track (/ (pane-scroll-y pane) limit)))))
@@ -270,7 +275,7 @@ known, and it is laid out without being shown."
                  (:right ,(- (+ x width) reach) ,y ,(* 2 reach) ,height :resize-x)
                  (:left ,(- x reach) ,y ,(* 2 reach) ,height :resize-x)
                  (:bottom ,x ,(- (+ y height) reach) ,width ,(* 2 reach) :resize-y))
-          do (let ((id (make-id edge (pane-id pane))))
+          do (let ((id (part-id edge pane)))
                (multiple-value-bind (clicked hovered held) (interact id ex ey ew eh :tab nil :pull t)
                  (declare (ignore clicked))
                  (when (or hovered held) (rl:set-cursor cursor))
@@ -293,17 +298,17 @@ known, and it is laid out without being shown."
 (defun draw-title-bar (pane fixed)
   "The title of the floating window PANE, by which it is moved."
   (let* ((x (pane-x pane)) (y (pane-y pane)) (width (pane-width pane)) (height (title-height))
-         (radius (style :window-radius)) (focused (eq pane (ui-focused *ui*))) (button (- height 10)) (*id* (pane-id pane)))
+         (radius (style :window-radius)) (focused (eq pane (ui-focused *ui*))) (button (- height 10)))
     (rl:draw-rectangle x y width height (ink (if focused :title-focused :title))
                        :radius (if (pane-collapsed pane) radius (list radius radius 0 0)))
-    (multiple-value-bind (clicked) (interact (make-id :collapse) (+ x 5) (+ y 5) button button :tab nil)
+    (multiple-value-bind (clicked) (interact (part-id :collapse pane) (+ x 5) (+ y 5) button button :tab nil)
       (when clicked (collapse-pane pane)))
     (draw-arrow (+ x 5) (+ y 5) button (if (pane-collapsed pane) :right :down) (ink :text-dim))
-    (when (and (pane-close pane) (draw-close-button (make-id :close) (- (+ x width) button 5) (+ y 5) button))
+    (when (and (pane-close pane) (draw-close-button (part-id :close pane) (- (+ x width) button 5) (+ y 5) button))
       (funcall (pane-close pane)))
     (put-text (fit-text (pane-title pane) (- width (* 2 button) 20)) (+ x button 10) (+ y (/ (- height (text-height)) 2))
               (ink (if focused :text :text-dim)))
-    (let ((id (make-id :title)))
+    (let ((id (part-id :title pane)))
       (multiple-value-bind (clicked hovered held) (interact id x y width height :tab nil :pull t)
         (declare (ignore clicked))
         (when (and hovered (rl:double-clicked-p)) (collapse-pane pane))

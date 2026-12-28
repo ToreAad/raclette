@@ -1662,7 +1662,7 @@ then, from -1 to 1, or two values for left and right.
 A sound that FUNCTION makes while it plays, for music or a synthesizer. FUNCTION, of no arguments,
 returns the next samples, as many as it likes, or nil when the sound is over: a vector of numbers from
 -1 to 1, or of the type (signed-byte 16). RATE is how many there are a second. With 2 CHANNELS, left
-and right come in turn. The function is called between frames, in the thread of the window, and may
+and right come in turn, so there is an even number of them. The function is called between frames, in the thread of the window, and may
 use the same vector each time. A stream is heard once, so play it once.
 ```
 

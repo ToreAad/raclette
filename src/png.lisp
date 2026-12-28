@@ -182,7 +182,7 @@ number of octets in a pixel."
 
 (defun save-image (image path)
   "Write IMAGE to the PNG file PATH, over any file there, and return PATH."
-  (ensure-directories-exist path)
-  (with-open-file (out path :direction :output :if-exists :supersede :element-type 'u8)
+  (ensure-directories-exist (file-path path))
+  (with-open-file (out (file-path path) :direction :output :if-exists :supersede :element-type 'u8)
     (write-sequence (encode-png image) out))
   path)

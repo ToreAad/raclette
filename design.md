@@ -202,7 +202,8 @@ Sound is mixed at the end of each frame, a little more than will be heard before
 when a voice reaches their end, and those that were heard are dropped.
 
 A program may have the loop instead: `own-loop.lisp` opens a window and leaves it to the program to ask for
-events, draw and show. It uses the same parts, `begin-drawing`, `finish-drawing` and `take-events`, as `run` does.
+events, draw and show. It uses the same parts, `begin-drawing`, `finish-drawing` and `take-events`, as `run` does. Time
+passes, and work from other threads is done, when it asks for events; screenshots are taken when it shows.
 Here is also the window without OpenGL, whose picture SDL puts on the screen, and a way out for samples
 made in another thread. `run` does not fall back to the former, since its programs may have shaders and
 shapes in space, which would be missing or too slow; it signals `no-opengl`.
@@ -221,8 +222,9 @@ variable, for the frame, to the value the window has of it.
 
 The one window on the desktop is the exception: it uses the values the variables have
 everywhere. So `load-layout` can be called before `run`, and a REPL can ask the open window's
-user interface something, without a frame around the question. There is no lock: what two
-threads could both change, either each has its own of, or is a table made for that, as the
+user interface something, without a frame around the question. There are two locks, for the two lists that a
+REPL adds to while the window takes from them: the work of `call-in-window`, and the voices that play. Of all else
+that two threads could both change, either each has its own, or it is a table made for that, as the
 widths of a font's characters are.
 
 ## The user interface
@@ -233,7 +235,9 @@ table for what single widgets remember.
 
 - **Ids** are hashes of what a widget is called and what it is inside. Objects that are not
   strings, numbers, symbols or lists get a number in a weak table, so any object can be one.
-  A part of a widget has the id of a keyword inside the widget's: `(make-id :popup id)`.
+  A part of a widget has the id of a keyword inside the widget's: `(make-id :popup id)`. A part of a pane, such
+  as its title or an edge, has one that no widget in the pane can have: `part-id`. A list is gone through
+  for a thousand conses and no more, so it may go in circles.
 - **Which pane the mouse is over** is worked out once, at the start of a frame, from where
   panes were in the last. So a widget knows at once whether it is hovered.
 - **Where the keyboard can go** is known at the end of a frame: each widget that can be used

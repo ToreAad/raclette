@@ -15,7 +15,7 @@ works, and =AGENTS.md= how to work on it.
 | [[file:003-png-and-truetype.org][003]] | DONE | Read and write PNG, read TrueType |
 | [[file:004-sdl3-opengl-backend.org][004]] | DONE | Windows with SDL3 and OpenGL |
 | [[file:024-review-and-tidy.org][024]] | DONE | Put right what a review of the code found |
-| [[file:033-review-what-a-user-meets.org][033]] | TODO | What a review found: what a user meets |
+| [[file:033-review-what-a-user-meets.org][033]] | DONE | What a review found: what a user meets |
 | [[file:035-review-window-input-sound.org][035]] | TODO | What a review found: the window's loop, input and sound |
 | [[file:036-review-files-and-formats.org][036]] | TODO | What a review found: files, formats and numbers |
 

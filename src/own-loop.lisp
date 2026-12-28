@@ -35,9 +35,13 @@ without OpenGL 3.3."
 wait that long for something. Besides those of EVENTS there are (:close), when the user wants the window
 closed, (:resize width height density), (:focus), (:exposed), when it should be shown again, and
 (:sound-device-added)."
-  (let ((events (new-events window seconds)) (time (now)))
+  (let* ((events (new-events window seconds)) (time (now)) (dt (min 1d0 (- time (shiftf (win-stepped window) time)))))
     (take-events window events)
-    (setf (win-dt window) (f32 (min 1.0 (- time (win-stepped window)))) (win-stepped window) time)
+    ;; Time passes here, as it does at the beginning of a frame of RUN.
+    (follow-finger (win-input window) (f32 dt))
+    (setf (win-dt window) (f32 dt))
+    (incf (win-time window) dt)
+    (when (eq window *open*) (call-with-drawing #'do-jobs window))
     (pump-sound window)
     events))
 
@@ -56,7 +60,10 @@ since BEGIN-DRAWING. It is seen when SHOW-WINDOW is called."
 (defun show-window (window)
   "Show what has been drawn in WINDOW since BEGIN-DRAWING. More can be drawn on top of it, and shown again."
   (finish-drawing window)
+  (take-screenshots window)
   (backend-show (win-backend window))
+  (let ((time (now)))
+    (setf (aref (win-dts window) (mod (win-frames window) 60)) (f32 (min 1d0 (- time (shiftf (win-shown window) time))))))
   (incf (win-frames window))
   nil)
 

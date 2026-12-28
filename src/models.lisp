@@ -218,6 +218,8 @@ TRIANGLES. NORMALS, one vec3 for each point, are worked out if not given."
   (let* ((exponent-at (position-if (lambda (c) (char-equal c #\e)) string))
          (exponent (if exponent-at (parse-integer string :start (1+ exponent-at)) 0))
          (mantissa (subseq string 0 exponent-at)) (point (position #\. mantissa))
+         ;; No float is so large or so small, and a whole number of a million digits takes minutes to make.
+         (exponent (if (<= -400 exponent 400) exponent (error "~S is not a number that can be kept." string)))
          (negative (and (plusp (length mantissa)) (char= #\- (char mantissa 0))))
          (whole (string-left-trim "+-" (subseq mantissa 0 point)))
          (part (if point (subseq mantissa (1+ point)) ""))
@@ -241,7 +243,7 @@ TRIANGLES. NORMALS, one vec3 for each point, are worked out if not given."
              (parts (word)
                (let* ((a (position #\/ word)) (b (and a (position #\/ word :start (1+ a)))))
                  (list (subseq word 0 a) (if a (subseq word (1+ a) b) "") (if b (subseq word (1+ b)) "")))))
-      (with-open-file (in path)
+      (with-open-file (in (file-path path))
         (loop for line = (read-line in nil)
               while line
               do (destructuring-bind (&optional kind &rest words) (split-words line)

@@ -1,6 +1,6 @@
 #+TITLE: 033 What a review found: what a user meets
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DONE
 :EPIC: Foundation
 :DEPENDS: 006 007 008 028
 :CREATED: 2026-12-28
@@ -51,3 +51,31 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 
 * References
 - [[file:../design.md][design.md]], [[file:../src/window.lisp][src/window.lisp]], [[file:../src/ui/core.lisp][src/ui/core.lisp]]
+
+* Results
+Done on 2026-12-29. Thirteen new tests, 37 checks; each fails or never ends with the code as it was.
+
+- *Frames that are asked for.* The stepper takes one from the count before the frame, not after, so what a frame asks for
+  is the next. The caret, =glide=, a finger that rests and a tooltip that waits get their frames under =:idle=
+- *Disabled while held.* =interact= lets go of a widget that is held and has become disabled
+- *The dock.* A window dropped on the middle when no docked window is open becomes a tab of the first leaf there is
+- *Parts of a pane.* =part-id= gives the title, the buttons in it, the edges and the scroll bar ids that no widget in the pane
+  can have
+- *Numbers.* =parse-number= signals for an exponent beyond 400 either way, and =like= keeps what is typed within what a
+  float can be: =1e40= in a =drag= of a single float is the largest there is
+- *Lists as ids.* =list-id= goes through a thousand conses and takes what is left as itself. The inspector opens a circle
+- *Combo.* It looks for the value with =position=, so a vector will do, and a value of nil that is among the choices
+- *Dialogs.* At the end of a frame the keyboard is taken from a widget that a dialog is in front of, once the dialog is
+  shown and the keyboard has had its chance to go into it. It is not given back when the dialog closes, unless it came by
+  a key and went into the dialog, as before. Keys of the one frame in which the dialog is laid out but hidden still go behind
+- *A loop of one's own.* =window-events= lets time pass, follows the finger and does the work of =call-in-window=;
+  =show-window= takes the screenshots and counts for =fps=. A window begins with the time it was made, so its first
+  =frame-time= is short
+- *Voices.* =mix-sound= takes out of the list as it is afterwards only the voices that ended. =*voices-lock*= is held where
+  the list is changed, and not while mixing, so a REPL may play a sound while the window mixes
+- *Streams.* A block of an odd number of samples for two channels is an error, with the restart =end-sound=; the docstring
+  says that there is an even number
+- *Names of files.* =file-path= reads a string that would be a pattern as the name of one file. =load-image=, =save-image=,
+  =load-font=, =load-sound= and =load-mesh= go through it; =save-layout= and =load-layout= do not
+
+=just test= and =just lint= pass.

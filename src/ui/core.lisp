@@ -142,8 +142,21 @@ when they are EQUAL; any other object is the same only as itself."
               id))
     (fixnum (mix-id (mix-id id 2) thing))
     ((or symbol number character) (mix-id (mix-id id 3) (sxhash thing)))
-    (cons (make-id (cdr thing) (make-id (car thing) (mix-id id 4))))
+    (cons (list-id thing id))
     (t (mix-id (mix-id id 5) (object-number thing)))))
+
+(defun list-id (list id)
+  "The id for LIST inside ID. Past a thousand conses, what is left is known only as itself, so that
+a list may go in circles."
+  (declare (type fixnum id))
+  (let ((left 1000))
+    (declare (type fixnum left))
+    (labels ((walk (thing id)
+               (declare (type fixnum id))
+               (cond ((atom thing) (make-id thing id))
+                     ((minusp (decf left)) (mix-id (mix-id id 5) (object-number thing)))
+                     (t (walk (cdr thing) (walk (car thing) (mix-id id 4)))))))
+      (walk list id))))
 
 (defmacro with-id ((thing) &body body)
   "Keep the widgets in BODY apart from others with the same labels. THING may be
@@ -359,7 +372,11 @@ TAB is nil, the keyboard can come to it; KEYS and KIND are as in STOP. A finger 
 moves scrolls the pane, and lets go of the widget, unless PULL says that the widget is
 pulled that way: :X, or T for any, or :HELD for any after it has rested a moment."
   (let* ((ui *ui*) (clicked nil) (hovered nil))
-    (when (eql id (ui-active ui)) (setf (ui-active-seen ui) t (ui-active-pull ui) pull))
+    (when (eql id (ui-active ui))
+      ;; A widget that is disabled while it is held lets go: it would not hear of the button being let go.
+      (if *disabled*
+          (setf (ui-active ui) nil)
+          (setf (ui-active-seen ui) t (ui-active-pull ui) pull)))
     (when (eql id (ui-keyboard ui)) (setf (ui-keyboard-seen ui) t))
     (setf (ui-item-id ui) id
           (ui-item-hovered ui) (mouse-over-p x y width height))

@@ -50,6 +50,10 @@
     (split (map-leaves function (split-first node)) (map-leaves function (split-second node)))
     (leaf (funcall function node))))
 
+(defun first-leaf (node)
+  (loop while (split-p node) do (setf node (split-first node)))
+  node)
+
 (defun find-leaf (name)
   "The leaf that has the window NAME as a tab, or nil."
   (map-leaves (lambda (leaf) (when (member name (leaf-tabs leaf) :test #'equal) (return-from find-leaf leaf)))
@@ -96,8 +100,10 @@
 :CENTER, or on a SIDE of the node TARGET, :LEFT, :RIGHT, :TOP or :BOTTOM."
   (cond ((null (ui-dock *ui*)) (setf (ui-dock *ui*) (make-leaf :tabs (list name) :active name)))
         ((eq side :center)
-         (setf (leaf-tabs target) (append (leaf-tabs target) (list name))
-               (leaf-active target) name))
+         ;; With no window of the dock open there is no leaf to drop it on, so it goes to the first there is.
+         (let ((leaf (or target (first-leaf (ui-dock *ui*)))))
+           (setf (leaf-tabs leaf) (append (leaf-tabs leaf) (list name))
+                 (leaf-active leaf) name)))
         (t (let* ((leaf (make-leaf :tabs (list name) :active name)) (before (member side '(:left :top)))
                   (split (make-split :axis (if (member side '(:left :right)) :row :column)
                                      ;; Beside a part it takes half; beside everything, a quarter.
