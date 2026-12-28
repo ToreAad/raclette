@@ -70,7 +70,15 @@ just                      # what else there is
 
 Nix flakes only see files that git knows, so `git add` new files first.
 
-Without Nix: install SBCL and SDL3, put this directory where ASDF finds it, and
+On Windows, install [SBCL](https://www.sbcl.org), for example with `winget install SBCL.SBCL`, open a new
+terminal in this directory, and:
+
+```powershell
+.\windows run workbench   # the first time, this also gets SDL3 and the Lisp libraries, with Quicklisp
+.\windows                 # what else there is
+```
+
+Elsewhere without Nix: install SBCL and SDL3, put this directory where ASDF finds it, and
 load the system `raclette`. If SDL3 is somewhere unusual, put the path of the
 library in the environment variable `RACLETTE_SDL3`.
 
@@ -106,8 +114,8 @@ tool with a file and shortcuts, [sounds](examples/sounds.lisp), a piano,
 
 ## State
 
-raclette runs on SBCL, and in a web page and on Android on ECL. It is developed on Linux; the code for macOS and
-Windows is there but has not been tried, and Android has been tried only in the emulator. What is left to do is in [backlog](backlog/README.org).
+raclette runs on SBCL, and in a web page and on Android on ECL. It is developed on Linux and has been
+tried on Windows 11; the code for macOS is there but has not been tried, and Android has been tried only in the emulator. What is left to do is in [backlog](backlog/README.org).
 
 raclette is under the [MIT license](LICENSE). The two fonts in `assets/` are under the SIL Open
 Font License. [NOTICE.md](NOTICE.md) has the notices of the libraries it is ported from.

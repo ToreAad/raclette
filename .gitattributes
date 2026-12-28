@@ -1,0 +1,3 @@
+# Lisp reads a line's end as it is, also in strings, so files are the same on Windows.
+* text=auto eol=lf
+*.cmd text eol=crlf

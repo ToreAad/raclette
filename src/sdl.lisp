@@ -242,6 +242,7 @@ structures of SDL_events.h, which SDL promises not to move."
 (defstruct (desktop (:copier nil))
   "The backend of a window on the desktop."
   (window nil) (context nil)
+  (vsync nil)                           ; frames wait for the screen
   (in-pixels nil)                       ; a unit of the window is a pixel, however near they are
   (event nil)                           ; memory for one SDL_Event
   (mouse-scale 1.0 :type f32)
@@ -275,6 +276,7 @@ structures of SDL_events.h, which SDL promises not to move."
 
 (defun start-sdl ()
   (open-sdl)
+  #+windows (cffi:load-foreign-library "dwmapi.dll") ; a part of Windows: see SWAP-NATIVE-WINDOW
   ;; Else SDL waits by itself while another program has the screen, and tells only
   ;; afterwards that it did, when it is too late to save anything.
   #+android (progn (sdl-set-hint "SDL_ANDROID_BLOCK_ON_PAUSE" "0")
@@ -313,7 +315,7 @@ The window is not seen until SHOW-NATIVE-WINDOW."
                (unless (cffi:null-pointer-p window)
                  (let ((context (sdl-gl-create-context window)))
                    (cond ((cffi:null-pointer-p context) (sdl-destroy-window window) nil)
-                         (t (make-desktop :window window :context context))))))))
+                         (t (make-desktop :window window :context context :vsync vsync))))))))
       ;; Not every graphics card smooths edges.
       (let ((desktop (or (attempt samples) (and (plusp samples) (attempt 0)))))
         (unless desktop
@@ -329,7 +331,16 @@ The window is not seen until SHOW-NATIVE-WINDOW."
   #-android (sdl-start-text-input (desktop-window desktop))
   (sdl-show-window (desktop-window desktop)))
 
-(defun swap-native-window (desktop) (sdl-gl-swap-window (desktop-window desktop)))
+;;; On Windows some drivers, Intel's for one, wait for the screen by asking again and again, which
+;;; keeps a whole processor busy. The compositor, which puts all windows on the screen, can be waited
+;;; for in peace. After that the driver has nothing left to wait for.
+
+#+windows
+(define-foreign (dwm-flush "DwmFlush" find-sdl-function) :int32)
+
+(defun swap-native-window (desktop)
+  (sdl-gl-swap-window (desktop-window desktop))
+  #+windows (when (desktop-vsync desktop) (dwm-flush)))
 
 (defun close-native-window (desktop)
   (unless (member (desktop-sound desktop) '(nil :none))

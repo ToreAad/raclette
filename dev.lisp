@@ -1,10 +1,10 @@
 ;;;; A Lisp to develop in: raclette, its examples and a Slynk server for Emacs.
 ;;;;
-;;;;   just dev                 then M-x sly-connect in Emacs
+;;;;   just dev                 (on Windows: windows dev) then M-x sly-connect in Emacs
 ;;;;   (raclette-examples.widgets:main)
 ;;;;
 ;;;; A form typed here opens its window in this, the first thread, which macOS
-;;;; insists on. From Emacs, on Linux, (rl:start 'my-app::frame) opens one in a
+;;;; insists on. From Emacs, on Linux and Windows, (rl:start 'my-app::frame) opens one in a
 ;;;; thread of its own and leaves the REPL free.
 
 (require :asdf)

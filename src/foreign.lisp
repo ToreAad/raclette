@@ -23,12 +23,15 @@ WITH-IMAGE works without it."
   (let* ((names #+darwin '("libSDL3.0.dylib" "libSDL3.dylib") #+windows '("SDL3.dll")
                 #-(or darwin windows) '("libSDL3.so.0" "libSDL3.so"))
          (chosen (uiop:getenvp "RACLETTE_SDL3")) (program (first (uiop:raw-command-line-arguments)))
-         (here (and program (uiop:pathname-directory-pathname (merge-pathnames program (uiop:getcwd))))))
+         (here (and program (uiop:pathname-directory-pathname (merge-pathnames program (uiop:getcwd)))))
+         (source (ignore-errors (asdf:system-source-directory "raclette"))))
     (append (when chosen (list chosen))
-            ;; Beside the program, for one that is given to others.
-            (loop for name in names
-                  for path = (and here (probe-file (merge-pathnames name here)))
-                  when path collect (uiop:native-namestring path))
+            ;; Beside the program, for one that is given to others, and beside raclette.asd, where
+            ;; "windows setup" puts it, since Windows has no place of its own for libraries.
+            (loop for directory in (remove nil (list here source))
+                  append (loop for name in names
+                               for path = (probe-file (merge-pathnames name directory))
+                               when path collect (uiop:native-namestring path)))
             names
             #+darwin '("/opt/homebrew/lib/libSDL3.0.dylib" "/usr/local/lib/libSDL3.0.dylib"))))
 

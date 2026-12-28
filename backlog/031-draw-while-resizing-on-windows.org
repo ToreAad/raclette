@@ -1,0 +1,29 @@
+#+TITLE: 031 Draw while a window is resized on Windows
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Platforms and shipping
+:DEPENDS: 018
+:CREATED: 2026-12-28
+:END:
+
+* Goal
+A program goes on while the user moves or resizes its window on Windows, as it does on Linux.
+
+* Scope
+- Windows keeps the thread in =SDL_PollEvent= until the mouse is let go. SDL tells a function given to
+  =SDL_AddEventWatch= when to draw meanwhile, with =SDL_EVENT_WINDOW_EXPOSED=
+- That function would be the first in Lisp that C calls, which =AGENTS.md= and =design.md= rule out. So it has to be decided
+  first whether this is worth an exception
+- What an error in such a frame does, with C on the stack
+
+* Acceptance criteria
+- An animation goes on, and the picture has the right size, while the window is resized
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- src/sdl.lisp, src/window.lisp
+
+* Results
+Not started. Measured in 018: no frames for as long as the window is held.

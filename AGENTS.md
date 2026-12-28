@@ -14,7 +14,8 @@ before changing anything inside it, and keep it in step with the code.
 - `backlog/`: one org file for each piece of work, indexed in `backlog/README.org`.
 - `web/`: what makes a web page of a program: see `docs/web.md`. `window.lisp` stands in for `sdl.lisp`.
 - `android/`: what makes an app of it: see `docs/android.md`. `ecl/` is what a page and an app share.
-- `nix/`, `flake.nix`: everything goes through Nix; there is no Quicklisp.
+- `nix/`, `flake.nix`: everything goes through Nix; there is no Quicklisp,
+  except on Windows, which has no Nix: `windows.cmd` and `scripts/windows.ps1` do there what the justfile does.
 
 ## Commands
 

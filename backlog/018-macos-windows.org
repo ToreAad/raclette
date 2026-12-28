@@ -1,6 +1,6 @@
 #+TITLE: 018 Try macOS and Windows
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DOING
 :EPIC: Platforms and shipping
 :DEPENDS: 004
 :CREATED: 2026-12-26
@@ -23,4 +23,10 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 - src/sdl.lisp
 
 * Results
-Not started.
+Windows 11 is done; macOS has not been tried.
+- All tests pass. =tests/gl.lisp= took for granted that a unit is a pixel, and now asks the window
+- =windows.cmd= does what the justfile does, without Nix. Tried from a fresh clone, in a home without Quicklisp
+- A window kept a whole processor busy waiting for the screen, with Intel's driver. Now it takes about 5 percent, at 60 frames a second
+- Only with Intel's graphics, on a screen of 60 Hz: not NVIDIA's or AMD's, and not several screens of different speeds
+- The program stands still while its window is moved or resized: item 031
+- =docs/shipping.md= says what an executable needs

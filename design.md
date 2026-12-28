@@ -91,6 +91,17 @@ the two meet, in `open-desktop`. A shader, as programs see it, is a structure wi
 - The numbers of both libraries have the names their headers give them, `+gl-...+` and
   `+sdl-...+`; the events of SDL are a table of numbers and names.
 
+## On Windows
+
+- **After a frame is shown, `DwmFlush` waits for the compositor.** Intel's driver waits for the screen inside
+  `SDL_GL_SwapWindow` by asking again and again, and kept a whole processor busy; so it takes a twentieth of one. This is the
+  one function that is not SDL's or OpenGL's, and its library is a part of Windows.
+- **SDL3.dll is also looked for beside `raclette.asd`,** where `windows setup` puts it, since Windows has no place for libraries.
+- **While the user moves or resizes the window, no frames are drawn.** Windows keeps the thread inside SDL's asking for
+  events until the mouse is let go, and SDL can tell only a function it calls back. See backlog item 031.
+- **Files end their lines as on Linux,** which `.gitattributes` sees to: a `~` before the end of a line in a `format` string
+  does not work with the ends that Windows has.
+
 ## In a web page
 
 ECL and Emscripten make WebAssembly of the same source: [docs/web.md](docs/web.md) says how to use

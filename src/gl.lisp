@@ -55,7 +55,9 @@
   (gl-bind-vertex-array "glBindVertexArray" :void (name :uint32))
   (gl-gen-buffers "glGenBuffers" :void (n :int) (names :pointer))
   (gl-bind-buffer "glBindBuffer" :void (target :uint32) (name :uint32))
-  (gl-buffer-data "glBufferData" :void (target :uint32) (size :long) (data :pointer) (usage :uint32))
+  (gl-buffer-data "glBufferData" :void
+                  ;; A size is as wide as a pointer, which a long is not on Windows.
+                  (target :uint32) (size #+windows :int64 #-windows :long) (data :pointer) (usage :uint32))
   (gl-enable-vertex-attrib-array "glEnableVertexAttribArray" :void (index :uint32))
   (gl-vertex-attrib-pointer "glVertexAttribPointer" :void (index :uint32) (size :int) (type :uint32)
                             (normalized :uint8) (stride :int) (offset :pointer))

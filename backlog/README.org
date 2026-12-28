@@ -50,7 +50,7 @@ works, and =AGENTS.md= how to work on it.
 * Platforms and shipping
 | Item | Status | Title |
 |------+--------+-------|
-| [[file:018-macos-windows.org][018]] | TODO | Try macOS and Windows |
+| [[file:018-macos-windows.org][018]] | DOING | Try macOS and Windows |
 | [[file:019-reproducible-first-release.org][019]] | TODO | A first version for others |
 | [[file:020-try-by-hand.org][020]] | TODO | Use it by hand for a while |
 | [[file:026-web-page.org][026]] | DONE | In a web page |
@@ -58,6 +58,7 @@ works, and =AGENTS.md= how to work on it.
 | [[file:028-a-loop-of-ones-own.org][028]] | DONE | A loop of one's own |
 | [[file:029-told-to-stop-and-faster-triangles.org][029]] | DONE | Stop when told to, and draw faster in memory |
 | [[file:030-android.org][030]] | DONE | On Android |
+| [[file:031-draw-while-resizing-on-windows.org][031]] | TODO | Draw while a window is resized on Windows |
 
 * More of the originals
 | Item | Status | Title |

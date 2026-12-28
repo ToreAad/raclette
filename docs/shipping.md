@@ -73,6 +73,25 @@ lisp = pkgs.sbcl.withPackages (ps: [ raclette.packages.${system}.raclette ]);
 On other systems than NixOS, a program from Nix uses Mesa for graphics, which has drivers
 for Intel and AMD. NVIDIA's own driver needs [nixGL](https://github.com/nix-community/nixGL).
 
+## On Windows
+
+`.\windows build` saves the examples as `raclette-examples.exe`. For a program of your own, give the file
+a name that ends in `.exe`, and send `SDL3.dll` and its license in the same directory; `.\windows setup` puts both beside
+`raclette.asd`. Nothing has to be installed where it runs.
+
+Windows opens a console beside the program unless it is saved as one without:
+
+```common-lisp
+(sb-ext:save-lisp-and-die "garden.exe" :toplevel #'main :executable t :save-runtime-options t
+                                       :application-type :gui)
+```
+
+Then nobody may see what it prints, so show errors in the window.
+
+This was tried on Windows 11 with SBCL 2.6.3, SDL 3.4.22, Intel graphics and a screen at 125%: the tests, the
+comparison of the renderers, and executables with and without a console. While the user moves or resizes the window,
+the program stands still.
+
 ## On macOS
 
 macOS lets only the first thread open windows. In an executable, `:toplevel` is that

@@ -23,18 +23,20 @@
   "Draw the example NAME both ways. LIMIT is how different the pictures may be."
   (let ((frame (uiop:find-symbol* '#:frame (format nil "RACLETTE-EXAMPLES.~A" name)))
         (path (merge-pathnames (format nil "~(~A~).png" name) *folder*))
-        (count 0))
+        (count 0) (density 1))
     ;; The window on the desktop has the user interface that the one before it left.
     (ui:reset-ui)
     (rl:run (lambda ()
               (funcall frame)
+              (setf density (rl:window-density)) ; which the desktop chooses
               (when (= (incf count) 5) (rl:save-screenshot path))
               (when (= count 7) (rl:close-window)))
             :title (string name) :width 800 :height 600 :vsync nil)
-    (let* ((window (rl:make-offscreen-window 800 600))
+    (let* ((window (rl:make-offscreen-window 800 600 :density density))
            (software (progn (dotimes (i 5) (rl:frame window frame)) (rl:frame window frame)))
            (opengl (rl:load-image path))
-           (same-size (and (= (rl:image-width opengl) 800) (= (rl:image-height opengl) 600)))
+           (same-size (and (= (rl:image-width opengl) (rl:image-width software))
+                         (= (rl:image-height opengl) (rl:image-height software))))
            (difference (if same-size (difference opengl software) 1.0)))
       (format t "~(~10A~) ~,2F% differs, at most ~,2F%~%" name (* 100 difference) (* 100 limit))
       (unless (<= difference limit) (setf *failed* t)))))
@@ -89,17 +91,19 @@
 (check-own-loop t)
 
 (defun check-stopping ()
-  "The signal that asks a program to stop closes its window, and RUN returns. Later it is SBCL's again."
+  "What the system asks a program to stop with closes its window, and RUN returns. On Unix that is a signal,
+which later is SBCL's again."
   (dotimes (i 2)
     (let ((frames 0))
       (rl:run (lambda ()
                 (rl:clear rl:+black+)
                 (when (= (incf frames) 3)
-                  (uiop:run-program (list "kill" "-TERM" (princ-to-string (sb-unix:unix-getpid)))))
+                  (uiop:run-program (list #-win32 "kill" #-win32 "-TERM" #+win32 "taskkill" #+win32 "/PID"
+                                          (princ-to-string (sb-unix:unix-getpid)))))
                 (when (= frames 600) (rl:close-window)))
               :vsync nil :fps 60)
       (unless (<= 3 frames 599)
-        (format t "SIGTERM did not close the window.~%")
+        (format t "Being told to stop did not close the window.~%")
         (setf *failed* t)))))
 (check-stopping)
 
