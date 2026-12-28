@@ -1,0 +1,40 @@
+#+TITLE: 032 SBCL on Android
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Platforms and shipping
+:DEPENDS: 030
+:CREATED: 2026-12-28
+:END:
+
+* Goal
+The Lisp of an app can be SBCL, as on the desktop, with its speed and its libraries.
+
+* Scope
+- =lisp = "sbcl"= and =libraries= in =androidApp=; ECL stays what one gets
+- Everything is made on a PC with Nix, without a telephone
+
+* Acceptance criteria
+- All examples but the workbench can be used with a finger, as with ECL
+- Errors, threads and the garbage collector work beside Java
+- ECL, the page and the desktop work as before
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../docs/android.md][docs/android.md]], [[file:../design.md][design.md]], [[file:../nix/sbcl-android.nix][nix/sbcl-android.nix]], [[file:../android/image.lisp][android/image.lisp]]
+
+* Results
+- The core of SBCL for Linux runs as it is on a runtime compiled for Android. What was thought to need a telephone does not
+- For x86-64, in the emulator with Android 16: every example, with a finger, turned, in the background and back, with full
+  collections meanwhile; faults, endless recursion, errors in threads, functions compiled anew while it ran
+- For ARM, without a telephone: the library and the core of the APK under =qemu-aarch64=, with the C library of Android 7. Nine
+  examples drawn in memory are the same as on the desktop to the last pixel, while three threads made garbage and it was
+  collected 562 times. *There was no Java, touch or OpenGL in that, and it has not been on a real telephone*
+- The emulator can also translate ARM. There the gallery opened, but the collector failed: the translator does the
+  instruction =CASALB= wrong, which a program of ten lines shows, and more
+- Two mistakes in SBCL 2.6.9, which =image.lisp= goes around, and which its authors could be told of:
+  - on x86-64 without AVX2, writing a string of 16 characters or more as UTF-8 never ends
+  - on ARM, 32 bits that C returns are taken with whatever is in the other half of the register
+- Sizes and times are in [[file:../docs/android.md][docs/android.md]]
+- It is not in =nix flake check=, for the same reasons as 030

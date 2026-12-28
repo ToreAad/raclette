@@ -12,8 +12,22 @@ This needs a computer with Linux and an x86-64 processor, since Google makes its
 them, some gigabytes. **Whoever builds this accepts [Google's license](https://developer.android.com/studio/terms) for
 them**; `nix/android-sdk.nix` says yes on your behalf. Nothing else in raclette asks for them.
 
-The Lisp is [ECL](https://ecl.common-lisp.dev), as in [a web page](web.md): it turns Lisp into C, and Google's compiler
-turns that into a library for the telephone. SBCL would have to compile on the telephone itself.
+## ECL or SBCL
+
+The Lisp is [ECL](https://ecl.common-lisp.dev), as in [a web page](web.md), or SBCL, as on the desktop. ECL is what you get if
+you do not say; `just android sbcl` and `just android-install sbcl` take the other. The examples, in the emulator on a laptop:
+
+| | ECL | SBCL |
+|---|---|---|
+| The APK, for each kind of processor | 9 MB | 17 MB |
+| Memory | 77 MB | 176 MB |
+| Until the first frame | 0.9 s | 0.55 s |
+| A frame of the widgets, drawn by Lisp alone, without the graphics card | 471 ms | 38 ms |
+| Other libraries | those in your own ASDF file | those of nixpkgs too, and CFFI as it is |
+| Threads, and `compile` | threads, but what is evaluated there is interpreted | both, as on the desktop |
+
+The examples keep up with the screen with both. Take SBCL if your program computes much, needs libraries, or uses what
+only SBCL has; take ECL if it should be small. Neither has been on a real telephone yet.
 
 ## An app of your own
 
@@ -44,8 +58,18 @@ apksigner sign --ks my.keystore garden.apk
 ```
 
 Files are opened as `(asdf:system-relative-pathname "garden" "assets/...")`, as on the desktop. What the program writes
-goes in `(uiop:xdg-data-home)`. Of other libraries there are only those in the same ASDF file; raclette brings the few
-functions of CFFI, UIOP and others that it uses itself.
+goes in `(uiop:xdg-data-home)`.
+
+With ECL there are no other libraries than those in the same ASDF file; raclette brings the few functions of CFFI, UIOP and
+others that it uses itself. With SBCL, name those you want:
+
+```nix
+  lisp = "sbcl";
+  libraries = ps: [ ps.alexandria ps.cl-ppcre ];   # from sbclPackages in nixpkgs
+```
+
+They are compiled for the telephone from their source, so one that needs a library in C does not work. The program is loaded
+while the APK is made: what its files do when they are loaded, they do on your computer.
 
 ## What is different on a telephone
 
@@ -88,8 +112,11 @@ functions of CFFI, UIOP and others that it uses itself.
 An error cannot be put right on a telephone: it is shown, and ends the program. Android's log has it too:
 
 ```sh
-adb logcat -s raclette
+adb logcat -s raclette raclette.out
 ```
+
+With SBCL, `raclette.out` is what the program prints. An error in a thread that it has made itself ends only that thread, and is
+in the log.
 
 Try it on the desktop first, with `(setf ui:*style* (append ui:*touch-sizes* ui:*dark-style*))` and a window of 400 by 800.
 A program made with `debuggable = true` also evaluates Lisp while it runs, which can redefine its functions:
@@ -103,14 +130,19 @@ Only somebody with a cable, and the telephone unlocked for developers, can do th
 
 Without a telephone, `nix build .#android-sdk` has Google's emulator. It needs `/dev/kvm` and working OpenGL. On a system
 that is not NixOS it does not find the drivers by itself; let `VK_DRIVER_FILES`, `__EGL_VENDOR_LIBRARY_FILENAMES`,
-`LIBGL_DRIVERS_PATH` and `LD_LIBRARY_PATH` say where those of Mesa from nixpkgs are, and give it `-gpu host`.
+`LIBGL_DRIVERS_PATH` and `LD_LIBRARY_PATH` say where those of Mesa from nixpkgs are, and give it `-gpu host`. Its image must be
+for x86-64. With SBCL the APK must have that part too, as it has if you do not set `abis`: the emulator also translates
+programs for ARM, but makes mistakes that SBCL does not survive.
 
 ## Speed
 
-On a laptop from 2019 the emulator takes from 1 to 6 ms a frame for the examples, of the 16 there are. As in a web page,
-what costs is numbers that ECL has not been told the type of.
+On a laptop from 2019 the emulator takes from 1 to 6 ms a frame for the examples with ECL, of the 16 there are. As in a web
+page, what costs is numbers that ECL has not been told the type of. SBCL minds that much less.
 
 ## Licenses
 
 ECL and GMP, which is inside it, are under the LGPL, and are linked into the app: see [In a web page](web.md#licenses). The
 license of SDL, and raclette's notices, are among the files of the app.
+
+With SBCL there is nothing under the LGPL. Most of SBCL is in the public domain; its license, and those of TLSF and Zstandard, which
+are inside it, are among the files of the app too, and so are those of the libraries that have theirs in a file.

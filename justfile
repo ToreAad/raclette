@@ -30,13 +30,13 @@ web:
 test-web:
     nix build -L --no-link .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).web
 
-# Build the examples as an APK for Android; this accepts Google's license: see docs/android.md
-android:
-    nix build .#android -o result-android
+# Build the examples as an APK for Android; this accepts Google's license: see docs/android.md. Or: just android sbcl
+android lisp="ecl":
+    nix build .#{{ if lisp == "sbcl" { "android-sbcl" } else { "android" } }} -o result-android
 
 # Install the examples on a telephone, made so that android-evaluate works, and open them
-android-install:
-    nix build .#android-debug -o result-android
+android-install lisp="ecl":
+    nix build .#{{ if lisp == "sbcl" { "android-sbcl-debug" } else { "android-debug" } }} -o result-android
     nix shell nixpkgs#android-tools -c adb install -r result-android/raclette-examples.apk
     nix shell nixpkgs#android-tools -c adb shell am start -n org.raclette.examples/org.raclette.RacletteActivity
 

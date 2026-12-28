@@ -5,7 +5,7 @@
 ;;; window, are all the foreign code there is; foreign.lisp says how it is called.
 ;;; No function here takes or returns a structure, and none calls back into Lisp.
 
-#+android (ffi:clines "#include \"android/raclette.h\"")
+#+(and android ecl) (ffi:clines "#include \"android/raclette.h\"")
 
 (define-condition no-opengl (error)
   ((reason :initarg :reason :reader no-opengl-reason))
@@ -272,7 +272,7 @@ structures of SDL_events.h, which SDL promises not to move."
   #+(and sbcl unix) (sb-sys:enable-interrupt sb-unix:sigterm #'sb-unix::sigterm-handler))
 
 #+android
-(define-foreign (raclette-watch "raclette_watch" nil) :void)
+(define-foreign (raclette-watch "raclette_watch" find-sdl-function) :void)
 
 (defun start-sdl ()
   (open-sdl)
@@ -450,7 +450,7 @@ screen corrects a word with many backspaces and new letters at once, and a finge
   (declare (ignore list width height))
   (unless (desktop-paused desktop) (call-next-method)))
 #+android
-(define-foreign (raclette-ground-is-light "raclette_ground_is_light" nil) :void (light :int))
+(define-foreign (raclette-ground-is-light "raclette_ground_is_light" find-sdl-function) :void (light :int))
 #+android
 (defmethod backend-show :around ((desktop desktop))
   (unless (desktop-paused desktop)

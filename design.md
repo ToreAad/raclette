@@ -126,12 +126,11 @@ functions of OpenGL under the same names. There `define-foreign` compiles a call
 ## On Android
 
 [docs/android.md](docs/android.md) says how to use it. ECL compiles the same source for Android's C compiler, with
-`ecl/foreign.lisp` and the shims as for a page, but with `sdl.lisp` itself, since SDL is there, and with threads. SBCL can
-run on Android, but it compiles only for the machine it is on, so its core and the program would have to be made on a
-telephone. `nix/android.nix` makes the APK with Google's tools and without Gradle.
+`ecl/foreign.lisp` and the shims as for a page, but with `sdl.lisp` itself, since SDL is there, and with threads. Or it is SBCL,
+see below. `nix/android.nix` makes the APK with Google's tools and without Gradle.
 
 - **SDL calls `main` in `android/raclette.c`** in a thread that has 16 MB of stack, which a patch of one line sees to. It
-  starts ECL without its handlers of signals, since they are Java's, and calls `start-program`. Lisp cannot begin twice
+  starts the Lisp and calls `start-program`. ECL gets no handlers of signals, since they are Java's. Lisp cannot begin twice
   in a process, so the process ends with the activity.
 - **The window is a part of the screen**, at `left`, `top` and `bottom` in `desktop`. `place-on-screen` works out which: without the
   bars and the camera, or of the shape that a window that is not resizable has. What is outside is cleared with it.
@@ -142,6 +141,25 @@ telephone. `nix/android.nix` makes the APK with Google's tools and without Gradl
   in `renew-card` they are all out of date.
 - **Events are held back** if one frame cannot tell them apart: a keyboard on the screen corrects a word with many backspaces
   and letters at once, and a key is pressed once in a frame. `split-events` leaves the rest for the next.
+
+### With SBCL
+
+SBCL compiles only for the machine it is on, and does not know how to be built for Android from another. But what it compiles does not
+depend on the C library, only its runtime does, which is in C. So the core is of the SBCL for Linux in nixpkgs, and
+`nix/sbcl-android.nix` compiles only the runtime of the same version with Google's compiler. It uses the headers that came with that
+SBCL, and its name, since a core starts only on its own runtime.
+
+- **`android/image.lisp` makes the core** on the computer, for ARM in `qemu-aarch64`. It runs twice, as what the compiler leaves in
+  memory would make the core three times as large.
+- **The core stays in the APK.** The runtime reads it there, through the file that Android's assets are in, so it is not on the
+  telephone twice. It is compressed by SBCL, not by the APK.
+- **SBCL has the signals**, as its garbage collector stops threads with them and its errors are faults. Android calls the
+  handler of Java first, which leaves to SBCL what did not happen in Java. The program runs in SDL's thread, since Java must
+  know the thread that calls it. SBCL does not guard the stack of a thread that it did not make: `guard-stack` does.
+- **Functions in C are found by name in `libmain.so`**, which SDL and OpenGL are linked to. Android looks only in the
+  library that asks and what that needs, so the runtime is told which to ask.
+- **Two mistakes of SBCL 2.6.9** are put right in `image.lisp`, where they are described. When nixpkgs has another version, see if
+  they are still needed, and if the changes in `sbcl-android.nix` still apply; it fails if one does not.
 
 ## Fingers
 

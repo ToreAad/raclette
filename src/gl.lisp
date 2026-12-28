@@ -6,7 +6,7 @@
 ;;; what is left is to hand over three arrays and draw each command.
 
 #+emscripten (ffi:clines "#include \"web/raclette.h\"")
-#+android (ffi:clines "#include \"android/raclette.h\"")
+#+(and android ecl) (ffi:clines "#include \"android/raclette.h\"")
 
 (defmacro define-gl (&body functions)
   `(progn

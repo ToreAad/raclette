@@ -7,6 +7,10 @@
   # directory with its ASD file. Of what it depends on, the systems in the same file come along.
 , system ? null
 , src ? null
+  # "ecl" or "sbcl": docs/android.md compares them.
+, lisp ? "ecl"
+  # With SBCL, more libraries of nixpkgs' sbclPackages, such as ps: [ ps.alexandria ].
+, libraries ? (ps: [ ])
   # Directories in src that it reads files from, when it is built or on the telephone.
 , files ? [ ]
   # The function to begin with, which calls RUN.
@@ -28,6 +32,8 @@
   # Signed with a key that everybody has, to try it. False leaves that to you.
 , signed ? true
 }:
+assert pkgs.lib.assertOneOf "lisp" lisp [ "ecl" "sbcl" ];
+assert pkgs.lib.assertMsg (lisp == "sbcl" || libraries pkgs.sbclPackages == [ ]) "libraries are only for lisp = \"sbcl\"";
 let
   inherit (pkgs) lib stdenv callPackage ecl jdk17_headless zip;
   api = 24;
@@ -48,12 +54,17 @@ let
 
   sdl = abi: callPackage ./sdl-android.nix { inherit ndkRoot abi api; };
 
-  # libmain.so, all the Lisp of the program, for one kind of processor.
-  library = abi:
+  clang = abi:
+    let triple = { "arm64-v8a" = "aarch64-linux-android"; "x86_64" = "x86_64-linux-android"; }.${abi};
+    in "${ndk}/bin/clang --target=${triple}${toString api} -O2 -fPIC -I. -I${sdl abi}/include";
+
+  # libmain.so, for one kind of processor. With ECL, all the Lisp of the program is in it.
+  library = { ecl = eclLibrary; sbcl = sbclLibrary; }.${lisp};
+
+  eclLibrary = abi:
     let
       ecl-android = callPackage ./ecl-android.nix { inherit ndk abi api; };
       sdl3 = sdl abi;
-      triple = { "arm64-v8a" = "aarch64-linux-android"; "x86_64" = "x86_64-linux-android"; }.${abi};
     in
     stdenv.mkDerivation {
       name = "${name}-${abi}";
@@ -69,7 +80,7 @@ let
         export C_INCLUDE_PATH=$PWD:${sdl3}/include
         ecl --norc --load ecl/compile.lisp -- android ${ecl-android}/lib/ecl-${ecl.version}/target-info.lsp objects raclette.asd raclette ${systems}
 
-        cc="${ndk}/bin/clang --target=${triple}${toString api} -O2 -fPIC -I. -I${sdl3}/include -I${ecl-android}/include"
+        cc="${clang abi} -I${ecl-android}/include"
         $cc -c android/raclette.c -o objects/raclette.o
         $cc -c ecl/pixels.c -o objects/pixels.o
         $cc -shared -Wl,-soname,libmain.so -Wl,--no-undefined -Wl,--gc-sections -s -o libmain.so \
@@ -82,6 +93,38 @@ let
       dontPatchELF = true;
       dontFixup = true;
     };
+
+  # SBCL for Linux on the processor of the telephone, and how to run it here.
+  sbclFor = abi: (import pkgs.path { system = { "arm64-v8a" = "aarch64-linux"; "x86_64" = "x86_64-linux"; }.${abi}; }).sbcl;
+  runSbcl = abi: "${lib.optionalString (abi != "x86_64") "${pkgs.qemu-user}/bin/qemu-aarch64 "}${sbclFor abi}/bin/sbcl";
+  sbcl-android = abi: callPackage ./sbcl-android.nix { inherit ndk abi api; sbcl = sbclFor abi; };
+
+  # With SBCL, only what is written in C is in libmain.so, and SBCL loads the rest from a core.
+  sbclLibrary = abi: pkgs.runCommand "${name}-${abi}" { } ''
+    cp -r ${source}/{android,ecl} .
+    ${clang abi} -DRACLETTE_SBCL -shared -Wl,-soname,libmain.so -Wl,--no-undefined -Wl,--no-as-needed -s -o libmain.so \
+      android/raclette.c ecl/pixels.c -Wl,--whole-archive ${sbcl-android abi}/lib/libsbcl.a -Wl,--no-whole-archive \
+      -L${sdl abi}/lib -lSDL3 -lGLESv3 -llog -landroid -ldl -lm
+    install -D libmain.so $out/libmain.so
+  '';
+
+  # Their source, since what nixpkgs has compiled is for another processor.
+  lispLibraries = map (p: p.key) (builtins.genericClosure {
+    startSet = map (p: { key = p.src.outPath; inherit p; })
+      ((ps: [ ps.cffi ps.trivial-garbage ps.bordeaux-threads ]) pkgs.sbclPackages ++ libraries pkgs.sbclPackages);
+    operator = { p, ... }: map (p: { key = p.src.outPath; inherit p; }) p.lispLibs;
+  });
+  core = abi: pkgs.runCommand "${name}-${abi}.core" { } ''
+    export HOME=$TMPDIR
+    cp -r ${source} source
+    chmod -R u+w source
+    cd source
+    ${withProgram}
+    export CL_SOURCE_REGISTRY="$PWD//:${lib.concatMapStringsSep ":" (l: "${l}//") lispLibraries}"
+    for core in - $out; do
+      ${runSbcl abi} --script android/image.lisp -- $core raclette.asd raclette ${systems}
+    done
+  '';
 in
 stdenv.mkDerivation {
   pname = "${name}-android";
@@ -120,19 +163,33 @@ stdenv.mkDerivation {
       install -D ${library abi}/libmain.so apk/lib/${abi}/libmain.so
       install -D ${sdl abi}/lib/libSDL3.so apk/lib/${abi}/libSDL3.so
       ${ndk}/bin/llvm-strip apk/lib/${abi}/libSDL3.so
+      ${lib.optionalString (lisp == "sbcl") "install -D ${core abi} apk/assets/sbcl/${abi}.core"}
     '') abis}
 
     cp -r assets apk/assets/program/assets
     cp LICENSE NOTICE.md apk/assets/program/
     cp ${sdl (lib.head abis)}/LICENSE.txt apk/assets/program/SDL-LICENSE.txt
+    ${lib.optionalString (lisp == "sbcl") ''
+      cp ${sbcl-android (lib.head abis)}/COPYING apk/assets/program/SBCL-COPYING.txt
+      cp ${sbcl-android (lib.head abis)}/TLSF-LICENSE apk/assets/program/TLSF-LICENSE.txt
+      cp ${sbcl-android (lib.head abis)}/ZSTD-LICENSE apk/assets/program/ZSTD-LICENSE.txt
+      # Those of the libraries, each in a directory of its own. A few only say theirs in the source.
+      n=0; for library in ${toString lispLibraries}; do
+        n=$((n + 1))
+        for file in $(find $library -maxdepth 1 -type f \( -iname 'LICEN[CS]E*' -o -iname 'COPY*' \)); do
+          install -D -m 644 $file apk/assets/program/licenses/$n/$(basename $file)
+        done
+      done
+    ''}
     ${lib.concatMapStrings (f: ''
       mkdir -p "$(dirname apk/assets/program/${directory}/${f})"
       cp -r ${directory}/${f} apk/assets/program/${directory}/${f}
     '') files}
 
-    # The same time for all files, and Android maps libraries from the APK, so they are not compressed.
+    # The same time for all files. Android maps libraries from the APK, and SBCL reads its core there, so
+    # they are not compressed.
     find apk -exec touch -h -d @315619200 {} +
-    (cd apk && find . -type f | LC_ALL=C sort | sed 's|^\./||' | zip -X -q -n .so:.arsc -@ ../unaligned.apk)
+    (cd apk && find . -type f | LC_ALL=C sort | sed 's|^\./||' | zip -X -q -n .so:.arsc:.core -@ ../unaligned.apk)
     ${tools}/zipalign -P 16 4 unaligned.apk ${name}.apk
     ${lib.optionalString signed ''
       ${tools}/apksigner sign --ks android/debug.keystore --ks-pass pass:android --v4-signing-enabled false ${name}.apk
@@ -147,8 +204,8 @@ stdenv.mkDerivation {
   passthru = { inherit id; };
   meta = {
     description = "${title} for Android";
-    # raclette is MIT and SDL zlib; ECL and GMP are linked in.
-    license = with lib.licenses; [ mit zlib lgpl21Plus lgpl3Plus ];
+    # raclette is MIT and SDL zlib. ECL and GMP, or SBCL, TLSF and Zstandard, are linked in.
+    license = with lib.licenses; [ mit zlib ] ++ (if lisp == "ecl" then [ lgpl21Plus lgpl3Plus ] else [ publicDomain bsd3 ]);
     platforms = [ "x86_64-linux" ];
   };
 }

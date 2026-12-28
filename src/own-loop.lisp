@@ -6,7 +6,7 @@
 ;;; it drew. Such a program may also make its sound itself, in a thread. None of
 ;;; this is in a web page, which has its own loop.
 
-#+android (ffi:clines "#include \"android/raclette.h\"")
+#+(and android ecl) (ffi:clines "#include \"android/raclette.h\"")
 
 (defun open-window (&key (title "raclette") (width 800) (height 450) (resizable t) (vsync t) (samples 4)
                       in-pixels software)

@@ -59,6 +59,7 @@ works, and =AGENTS.md= how to work on it.
 | [[file:029-told-to-stop-and-faster-triangles.org][029]] | DONE | Stop when told to, and draw faster in memory |
 | [[file:030-android.org][030]] | DONE | On Android |
 | [[file:031-draw-while-resizing-on-windows.org][031]] | TODO | Draw while a window is resized on Windows |
+| [[file:032-sbcl-on-android.org][032]] | DONE | SBCL on Android |
 
 * More of the originals
 | Item | Status | Title |

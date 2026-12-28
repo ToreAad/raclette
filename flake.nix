@@ -76,6 +76,9 @@
         # them on: see docs/android.md.
         android = androidApp { title = "raclette"; };
         android-debug = androidApp { title = "raclette"; debuggable = true; };
+        # The same with SBCL in the place of ECL.
+        android-sbcl = androidApp { title = "raclette"; lisp = "sbcl"; };
+        android-sbcl-debug = androidApp { title = "raclette"; lisp = "sbcl"; debuggable = true; };
         android-sdk = androidSdk.emulator;
       });
 

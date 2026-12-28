@@ -24,8 +24,8 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 - [[file:../docs/android.md][docs/android.md]], [[file:../nix/android.nix][nix/android.nix]]
 
 * Results
-- ECL, not SBCL: it compiles here with Google's compiler, and the page has shown that raclette runs in it. SBCL would have to
-  make its core, and compile the program, on a telephone
+- ECL, not SBCL: it compiles here with Google's compiler, and the page has shown that raclette runs in it. SBCL came later, in
+  [[file:032-sbcl-on-android.org][032]]
 - =nix build .#android= makes an APK of 18 MB, 9 for each kind of processor
 - Tried in the emulator, with Android 16: every example; scrolling, tapping, holding, pinching, chords; Gboard with its corrections;
   back, turning, the background, and being opened again. From 1 to 6 ms a frame on a laptop

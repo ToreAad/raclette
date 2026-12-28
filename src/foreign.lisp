@@ -3,8 +3,9 @@
 ;;; How C is called. SDL is opened when the first window is, not when raclette is
 ;;; loaded, and its functions are looked up by name at their first call, so
 ;;; nothing here can keep raclette from loading, or an executable from starting.
-;;; In a web page and on Android, C is linked in instead: ecl/foreign.lisp takes
-;;; the place of this file there.
+;;; Where ECL compiles raclette, C is linked in instead, and ecl/foreign.lisp takes
+;;; the place of this file. With SBCL on Android the library is that of the app,
+;;; which Java has opened: SDL and OpenGL ES are found through it.
 
 (define-condition no-sdl (error)
   ((names :initarg :names :reader no-sdl-names))
@@ -18,6 +19,10 @@ WITH-IMAGE works without it."
 
 (defvar *sdl* nil "The SDL library while it is open.")
 
+#+android
+(defun sdl-names () '("libmain.so"))
+
+#-android
 (defun sdl-names ()
   "Where SDL may be, the likeliest first."
   (let* ((names #+darwin '("libSDL3.0.dylib" "libSDL3.dylib") #+windows '("SDL3.dll")
@@ -77,7 +82,12 @@ WITH-IMAGE works without it."
 (defun find-sdl-function (name)
   (cffi:foreign-symbol-pointer name))
 
-(defun find-gl-function (name) (sdl-gl-get-proc-address name))
+(defun find-gl-function (name)
+  #-android (sdl-gl-get-proc-address name)
+  ;; OpenGL ES has no pixels of 32 bits, so for these two there is ecl/pixels.c.
+  #+android (find-sdl-function (if (member name '("glTexImage2D" "glReadPixels") :test #'string=)
+                                   (concatenate 'string "raclette_" name)
+                                   name)))
 
 (defmacro with-foreign-floats (() &body body)
   "Run BODY, which calls C, with floating point as C has it: overflow and

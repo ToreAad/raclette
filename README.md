@@ -114,7 +114,7 @@ tool with a file and shortcuts, [sounds](examples/sounds.lisp), a piano,
 
 ## State
 
-raclette runs on SBCL, and in a web page and on Android on ECL. It is developed on Linux and has been
+raclette runs on SBCL, in a web page on ECL, and on Android on either. It is developed on Linux and has been
 tried on Windows 11; the code for macOS is there but has not been tried, and Android has been tried only in the emulator. What is left to do is in [backlog](backlog/README.org).
 
 raclette is under the [MIT license](LICENSE). The two fonts in `assets/` are under the SIL Open
