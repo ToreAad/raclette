@@ -24,4 +24,5 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 
 * Results
 - 2026-12-27: the examples sounds, bricks and widgets were run by hand and are fine
-- Left: a gamepad, screens of different density, the clipboard with other programs, dropping files, SLY, a telephone
+- 2026-12-28: the examples were used on a telephone, a Sony Xperia 5, with ECL and with SBCL, and are fine
+- Left: a gamepad, screens of different density, the clipboard with other programs, dropping files, SLY
