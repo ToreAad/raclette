@@ -184,6 +184,26 @@ The text on the clipboard. Setf-able.
 ```
 
 ```lisp
+(expect-text x y width height &optional (kind :text)) ; function
+```
+
+```text
+Say that in this frame text can be typed, and shown in the rectangle. On a telephone the keyboard is on the
+screen as long as this is called in each frame, and what is in the rectangle is kept in view above it; a desktop
+has a keyboard already. KIND is :TEXT, :LINES for more than one line, :NUMBER or :PASSWORD. The fields of raclette.ui
+do this themselves.
+```
+
+```lisp
+(expect-back) ; function
+```
+
+```text
+Say that Escape has something to do in this frame, such as to close a menu. The back button of a telephone is
+then Escape in the next frame. Otherwise it closes the window. raclette.ui does this itself.
+```
+
+```lisp
 (elapsed-time) ; function
 ```
 
@@ -560,6 +580,16 @@ and the letters typed before and after it may come in one frame. docs/testing.md
 ```text
 What last moved or pressed the mouse: :MOUSE, :PEN or :TOUCH. A finger needs larger things to press, and
 does not hover.
+```
+
+```lisp
+(fingers) ; function
+```
+
+```text
+The fingers on the screen, the one that came down first first: a list of (id x y). The id is a finger's as long
+as it is down. For a game with buttons on the screen, of which two can be held at once; what needs only one finger can
+use the mouse, which the first finger is too.
 ```
 
 ```lisp
@@ -1928,6 +1958,15 @@ Dark text on white.
 ```
 
 ```lisp
+*touch-sizes* ; variable
+```
+
+```text
+Measures for fingers and small screens, to put in front of a style: (append *touch-sizes* *light-style*).
+They are in the style that a program on a telephone begins with.
+```
+
+```lisp
 (with-style (&rest names-and-values) &body body) ; macro
 ```
 
@@ -2399,7 +2438,7 @@ above 0.
 
 ```text
 A number changed by dragging it to the sides, SPEED for each step of the mouse;
-ten times that with Shift, a tenth with Alt. A double click lets it be typed. LOW
+ten times that with Shift, a tenth with Alt. A double click, or a tap with a finger, lets it be typed. LOW
 and HIGH, if given, limit it. FORMAT is as for SLIDER.
 ```
 
@@ -2756,7 +2795,8 @@ True if the mouse is over the last widget, and has been for AFTER seconds.
 ```
 
 ```text
-True in the frame in which BUTTON goes down over the last widget.
+True in the frame in which BUTTON goes down over the last widget. A finger that rests
+there for half a second is the right button.
 ```
 
 ```lisp
@@ -2862,7 +2902,8 @@ floats in between. It works in the options of the box too:
 ```
 
 ```text
-True in the frame in which BUTTON goes down over the box: see HOVERED-P.
+True in the frame in which BUTTON goes down over the box: see HOVERED-P. For a finger it is when it is lifted
+again, unless it scrolled.
 ```
 
 ```lisp

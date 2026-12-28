@@ -73,7 +73,8 @@ end, and fills one of a single colour from the one to the other.
 
 ## Foreign code
 
-It is all in `sdl.lisp`, `gl.lisp` and `own-loop.lisp`, and kept so simple that nothing can go stale.
+It is all in `sdl.lisp`, `gl.lisp` and `own-loop.lisp`, and kept so simple that nothing can go stale. `foreign.lisp`
+has `define-foreign`, which says how a function in C is called.
 `sdl.lisp` has the window, its events, the clipboard and sound; `gl.lisp` draws, and is where
 the two meet, in `open-desktop`. A shader, as programs see it, is a structure with a source in
 `draw-list.lisp`; only its compiling is here.
@@ -93,7 +94,7 @@ the two meet, in `open-desktop`. A shader, as programs see it, is a structure wi
 ## In a web page
 
 ECL and Emscripten make WebAssembly of the same source: [docs/web.md](docs/web.md) says how to use
-it. `web/window.lisp` takes the place of `sdl.lisp`, and all else is shared, `gl.lisp` too, since WebGL 2 has the
+it. `web/window.lisp` takes the place of `sdl.lisp`, `ecl/foreign.lisp` that of `foreign.lisp`, and all else is shared, `gl.lisp` too, since WebGL 2 has the
 functions of OpenGL under the same names. There `define-foreign` compiles a call instead of looking one up.
 
 - **The software renderer is not used there.** Compiled by ECL it takes from 50 to 1500 ms a frame. To
@@ -101,15 +102,45 @@ functions of OpenGL under the same names. There `define-foreign` compiles a call
 - **The page calls Lisp,** once for each frame of the screen, and hands over the events as text, written as
   `apply-event` wants them. `run` makes a function that draws the next frame, and `backend-loop`
   either calls it until the window closes or leaves it to the page.
-- **No library comes along.** `web/shims.lisp` has the few functions of CFFI, trivial-garbage,
+- **No library comes along.** `ecl/shims.lisp` has the few functions of CFFI, trivial-garbage,
   bordeaux-threads, ASDF and UIOP that are used, on top of ECL.
-- **`web/compile.lisp`** compiles each file with the ECL of this machine, and loads it there too, since later
+- **`ecl/compile.lisp`** compiles each file with the ECL of this machine, and loads it there too, since later
   files need its macros. So a macro is expanded here, where `#+emscripten` does not hold when it is read.
 - **Declarations matter more than in SBCL.** ECL believes them only at safety 0, and without them makes
   objects of floats and of integers over 30 bits. So places in vectors are of the type `index`,
   ids have 29 bits there, and `with-geometry` puts its code in line. What a `let` computes becomes an
   object even when the variable's type is declared, but what `setf` puts in it does not, so the loops
   over samples in `sound.lisp` set variables made before.
+
+## On Android
+
+[docs/android.md](docs/android.md) says how to use it. ECL compiles the same source for Android's C compiler, with
+`ecl/foreign.lisp` and the shims as for a page, but with `sdl.lisp` itself, since SDL is there, and with threads. SBCL can
+run on Android, but it compiles only for the machine it is on, so its core and the program would have to be made on a
+telephone. `nix/android.nix` makes the APK with Google's tools and without Gradle.
+
+- **SDL calls `main` in `android/raclette.c`** in a thread that has 16 MB of stack, which a patch of one line sees to. It
+  starts ECL without its handlers of signals, since they are Java's, and calls `start-program`. Lisp cannot begin twice
+  in a process, so the process ends with the activity.
+- **The window is a part of the screen**, at `left`, `top` and `bottom` in `desktop`. `place-on-screen` works out which: without the
+  bars and the camera, or of the shape that a window that is not resizable has. What is outside is cleared with it.
+- **SDL tells only a watcher that the program loses the screen.** Lisp is not to be called back, so the watcher is in C, and
+  puts the event in the queue. The frame that gets `(:background)` is run but not drawn. After it `backend-events` waits
+  until the program has the screen again.
+- **The graphics card may forget everything** meanwhile. Textures are of a box of garbage, not of a desktop, so with a new box
+  in `renew-card` they are all out of date.
+- **Events are held back** if one frame cannot tell them apart: a keyboard on the screen corrects a word with many backspaces
+  and letters at once, and a key is pressed once in a frame. `split-events` leaves the rest for the next.
+
+## Fingers
+
+SDL makes a mouse of the first finger, so all that knows the mouse works. `follow-finger` in `input.lisp` adds what a mouse does not
+have: whether it has moved far enough to mean it, how fast, and for how long it rested. The interface asks each widget that
+is held which way it is pulled, the `:pull` of `interact`; if the finger goes another way, the widget lets go, and the pane
+scrolls. So a widget is not clicked by scrolling, and one that is made anew need not think of it.
+
+A finger that has been lifted is at -1, -1, or what it was on last would look as if the mouse were over it. Its first event
+may come in the frame before it is down, so that is done after a frame with `:mouse-up`, not whenever no finger is down.
 
 ## Lifetimes
 

@@ -30,6 +30,20 @@ web:
 test-web:
     nix build -L --no-link .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).web
 
+# Build the examples as an APK for Android; this accepts Google's license: see docs/android.md
+android:
+    nix build .#android -o result-android
+
+# Install the examples on a telephone, made so that android-evaluate works, and open them
+android-install:
+    nix build .#android-debug -o result-android
+    nix shell nixpkgs#android-tools -c adb install -r result-android/raclette-examples.apk
+    nix shell nixpkgs#android-tools -c adb shell am start -n org.raclette.examples/org.raclette.RacletteActivity
+
+# Evaluate Lisp in the program that is open on the telephone, e.g. just android-evaluate '(raclette:fps)'
+android-evaluate lisp id="org.raclette.examples":
+    nix shell nixpkgs#android-tools -c ./scripts/android-evaluate.sh "$1" "$2"
+
 # Draw the pictures in docs/images
 pictures:
     nix develop -c sbcl --noinform --non-interactive --no-userinit --load scripts/example-pictures.lisp

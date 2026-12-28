@@ -1,0 +1,35 @@
+#+TITLE: 030 On Android
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Platforms and shipping
+:DEPENDS: 026
+:CREATED: 2026-12-28
+:END:
+
+* Goal
+A program that uses raclette is a good app on a telephone, from the same source.
+
+* Scope
+- An APK, with ECL or SBCL
+- Fingers, the keyboard on the screen, the camera and the bars, other programs that take the screen
+
+* Acceptance criteria
+- All examples but the workbench can be used with a finger
+- What is tested on the desktop and in a page still works
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../docs/android.md][docs/android.md]], [[file:../nix/android.nix][nix/android.nix]]
+
+* Results
+- ECL, not SBCL: it compiles here with Google's compiler, and the page has shown that raclette runs in it. SBCL would have to
+  make its core, and compile the program, on a telephone
+- =nix build .#android= makes an APK of 18 MB, 9 for each kind of processor
+- Tried in the emulator, with Android 16: every example; scrolling, tapping, holding, pinching, chords; Gboard with its corrections;
+  back, turning, the background, and being opened again. From 1 to 6 ms a frame on a laptop
+- The code for arm64 ran there too, but translated. *It has not been on a real telephone*, nor on an Android older than 16
+- What was drawn on a canvas is lost if Android empties the graphics card, which was only imitated
+- It is not in =nix flake check=: it needs Google's license and gigabytes of tools
+- Widgets now ask for fingers too on the desktop and in a page: a pane scrolls, and a long press is the right button

@@ -48,6 +48,26 @@
   (dolist (pad (input-gamepads input))
     (setf (gamepad-pressed pad) '() (gamepad-released pad) '())))
 
+(defun move-finger (input kind id x y)
+  "Change where the finger ID is, by an event of KIND."
+  (let ((finger (assoc id (input-fingers input))) (others (remove id (input-fingers input) :key #'first)))
+    (ecase kind
+      (:finger-down (setf (input-fingers input) (append others (list (list id (f32 x) (f32 y))))))
+      (:finger-move (when finger (setf (rest finger) (list (f32 x) (f32 y)))))
+      (:finger-up (setf (input-fingers input) others)))))
+
+(defun change-gamepad (input kind id what value)
+  "Change the gamepad ID by an event of KIND, about WHAT, a button or an axis."
+  (let ((pad (or (find id (input-gamepads input) :key #'gamepad-id)
+                 (first (push (make-gamepad :id id) (input-gamepads input))))))
+    (ecase kind
+      (:gamepad-added)
+      (:gamepad-removed (setf (input-gamepads input) (remove pad (input-gamepads input))))
+      (:gamepad-down (pushnew what (gamepad-down pad)) (pushnew what (gamepad-pressed pad)))
+      (:gamepad-up (setf (gamepad-down pad) (remove what (gamepad-down pad)))
+       (pushnew what (gamepad-released pad)))
+      (:gamepad-axis (setf (getf (gamepad-axes pad) what) value)))))
+
 (defun apply-event (input event)
   "Change INPUT by EVENT. The events are:
 (:key-down key [repeated character modifiers]) (:key-up key) (:text string)
@@ -57,56 +77,46 @@
 (:gamepad-up id button) (:gamepad-axis id axis value)
 (:finger-down id x y) (:finger-move id x y) (:finger-up id) (:keyboard-hidden) (:background) (:foreground)
 The first finger is the mouse too, and has the events of both. (:background) comes on a telephone when another
-program gets the screen: save what is not to be lost, since there may be no other chance. POINTER is :MOUSE, :PEN or :TOUCH. CHARACTER is what is printed on the key, if that is a character, and
+program gets the screen: save what is not to be lost, since there may be no other chance.
+POINTER is :MOUSE, :PEN or :TOUCH. CHARACTER is what is printed on the key, if that is a character, and
 MODIFIERS a list of those of :SHIFT :CTRL :ALT :SUPER :ALTGR that are held; the desktop gives both."
   (push event (input-events input))
   (destructuring-bind (kind &optional a b c d e) event
-    (flet ((pad () (or (find a (input-gamepads input) :key #'gamepad-id)
-                       (first (push (make-gamepad :id a) (input-gamepads input))))))
-      (case kind
-        (:key-down (cond (b (pushnew a (input-keys-repeated input)))
-                         (t (pushnew a (input-keys-down input))
-                            (pushnew a (input-keys-pressed input)))))
-        (:key-up (setf (input-keys-down input) (remove a (input-keys-down input)))
-         (pushnew a (input-keys-released input)))
-        (:text (setf (input-text input) (concatenate 'string (input-text input) a)))
-        (:mouse-move
-         ;; The first position is not a movement, nor is that of a finger that comes down in another place.
-         (let ((known (>= (input-mouse-x input) 0)))
-           (unless (and (eq e :touch) (not known))
-             (incf (input-mouse-dx input) (f32 (or c (if known (- a (input-mouse-x input)) 0))))
-             (incf (input-mouse-dy input) (f32 (or d (if known (- b (input-mouse-y input)) 0))))))
-         (setf (input-mouse-x input) (f32 a) (input-mouse-y input) (f32 b)
-               (input-pointer input) (or e :mouse)))
-        (:mouse-down (pushnew a (input-buttons-down input))
-         (pushnew a (input-buttons-pressed input))
-         (setf (input-clicks input) (or b 1)
-               (input-pointer input) (or c :mouse))
-         ;; A finger that comes down where the last one was does not move there first.
-         (when (and (eq c :touch) d e) (setf (input-mouse-x input) (f32 d) (input-mouse-y input) (f32 e))))
-        (:mouse-up (setf (input-buttons-down input) (remove a (input-buttons-down input)))
-         (pushnew a (input-buttons-released input)))
-        (:wheel (incf (input-wheel-x input) (f32 a)) (incf (input-wheel-y input) (f32 b)))
-        (:finger-down (setf (input-fingers input) (append (remove a (input-fingers input) :key #'first)
-                                                          (list (list a (f32 b) (f32 c))))))
-        (:finger-move (let ((finger (assoc a (input-fingers input))))
-                        (when finger (setf (rest finger) (list (f32 b) (f32 c))))))
-        (:finger-up (setf (input-fingers input) (remove a (input-fingers input) :key #'first)))
-        (:keyboard-hidden (setf (input-keyboard-hidden input) t))
-        ((:background :foreground) (setf (input-fingers input) '()))
-        (:focus-lost                    ; what is released elsewhere is not heard of here
-         (setf (input-keys-released input) (union (input-keys-down input) (input-keys-released input))
-               (input-keys-down input) '()
-               (input-buttons-released input) (union (input-buttons-down input) (input-buttons-released input))
-               (input-buttons-down input) '()))
-        (:drop-file (setf (input-files input) (append (input-files input) (list a))))
-        (:gamepad-added (pad))
-        (:gamepad-removed (setf (input-gamepads input) (remove a (input-gamepads input) :key #'gamepad-id)))
-        (:gamepad-down (pushnew b (gamepad-down (pad))) (pushnew b (gamepad-pressed (pad))))
-        (:gamepad-up (setf (gamepad-down (pad)) (remove b (gamepad-down (pad))))
-         (pushnew b (gamepad-released (pad))))
-        (:gamepad-axis (setf (getf (gamepad-axes (pad)) b) c))
-        (t (error "~S is not an event. See APPLY-EVENT for those there are." event))))
+    (case kind
+      (:key-down (cond (b (pushnew a (input-keys-repeated input)))
+                       (t (pushnew a (input-keys-down input))
+                          (pushnew a (input-keys-pressed input)))))
+      (:key-up (setf (input-keys-down input) (remove a (input-keys-down input)))
+       (pushnew a (input-keys-released input)))
+      (:text (setf (input-text input) (concatenate 'string (input-text input) a)))
+      (:mouse-move
+       ;; The first position is not a movement, nor is that of a finger that comes down in another place.
+       (let ((known (>= (input-mouse-x input) 0)))
+         (unless (and (eq e :touch) (not known))
+           (incf (input-mouse-dx input) (f32 (or c (if known (- a (input-mouse-x input)) 0))))
+           (incf (input-mouse-dy input) (f32 (or d (if known (- b (input-mouse-y input)) 0))))))
+       (setf (input-mouse-x input) (f32 a) (input-mouse-y input) (f32 b)
+             (input-pointer input) (or e :mouse)))
+      (:mouse-down (pushnew a (input-buttons-down input))
+       (pushnew a (input-buttons-pressed input))
+       (setf (input-clicks input) (or b 1)
+             (input-pointer input) (or c :mouse))
+       ;; A finger that comes down where the last one was does not move there first.
+       (when (and (eq c :touch) d e) (setf (input-mouse-x input) (f32 d) (input-mouse-y input) (f32 e))))
+      (:mouse-up (setf (input-buttons-down input) (remove a (input-buttons-down input)))
+       (pushnew a (input-buttons-released input)))
+      (:wheel (incf (input-wheel-x input) (f32 a)) (incf (input-wheel-y input) (f32 b)))
+      ((:finger-down :finger-move :finger-up) (move-finger input kind a b c))
+      (:keyboard-hidden (setf (input-keyboard-hidden input) t))
+      ((:background :foreground) (setf (input-fingers input) '()))
+      (:focus-lost                    ; what is released elsewhere is not heard of here
+       (setf (input-keys-released input) (union (input-keys-down input) (input-keys-released input))
+             (input-keys-down input) '()
+             (input-buttons-released input) (union (input-buttons-down input) (input-buttons-released input))
+             (input-buttons-down input) '()))
+      (:drop-file (setf (input-files input) (append (input-files input) (list a))))
+      ((:gamepad-added :gamepad-removed :gamepad-down :gamepad-up :gamepad-axis) (change-gamepad input kind a b c))
+      (t (error "~S is not an event. See APPLY-EVENT for those there are." event)))
     input))
 
 ;;; A finger that is moved pulls what is under it along, and gives it speed when it

@@ -167,6 +167,20 @@ system says so, and else the right Alt."
     (#x1000 . :drop-file) (#x1100 . :audio-device-added) (#x2001 . :render-device-reset) (#x8000 . :user))
   "The events of SDL_events.h that are read here: their numbers, and their names without SDL_EVENT_.")
 
+(defun plain-event (kind)
+  "The event that raclette makes of one of SDL's that says nothing more than its KIND, or nil."
+  (case kind
+    ((:quit :window-close-requested) '(:close))
+    ;; The window reads its size anew: see BACKEND-EVENTS.
+    ((:window-resized :window-pixel-size-changed :window-display-scale-changed :window-safe-area-changed) '(:resized))
+    (:entered-background '(:background))   ; these two are of android/raclette.c
+    (:entered-foreground '(:foreground))
+    (:render-device-reset '(:card-lost))
+    (:screen-keyboard-hidden '(:keyboard-hidden))
+    (:window-exposed '(:exposed))
+    (:window-focus-gained '(:focus))
+    (:window-focus-lost '(:focus-lost))))
+
 (defun read-event (event mouse-scale &key (left 0.0) (top 0.0) (width 1.0) (height 1.0))
   "The raclette event for the SDL_Event at EVENT, or nil. MOUSE-SCALE turns SDL's
 coordinates into the window's, which begins at LEFT, TOP; WIDTH and HEIGHT are those of
@@ -183,16 +197,6 @@ structures of SDL_events.h, which SDL promises not to move."
          (button (n) (case n (1 :left) (2 :middle) (3 :right) (4 :back) (5 :forward))))
     (let ((kind (cdr (assoc (u32 0) *sdl-events*))))
       (case kind
-        ((:quit :window-close-requested) '(:close))
-        ;; The window reads its size anew: see BACKEND-EVENTS.
-        ((:window-resized :window-pixel-size-changed :window-display-scale-changed :window-safe-area-changed) '(:resized))
-        (:entered-background '(:background))   ; these two are of android/raclette.c
-        (:entered-foreground '(:foreground))
-        (:render-device-reset '(:card-lost))
-        (:screen-keyboard-hidden '(:keyboard-hidden))
-        (:window-exposed '(:exposed))
-        (:window-focus-gained '(:focus))
-        (:window-focus-lost '(:focus-lost))
         (:key-down (let ((key (key-name (u32 24) (u32 28))))
                      (if (= (u32 24) +sdl-scancode-ac-back+)
                          '(:back)
@@ -202,15 +206,14 @@ structures of SDL_events.h, which SDL promises not to move."
         (:key-up (let ((key (key-name (u32 24) (u32 28)))) (when key (list :key-up key))))
         (:text-input (list :text (text 24)))
         (:mouse-motion (list :mouse-move (- (* mouse-scale (f32 28)) left) (- (* mouse-scale (f32 32)) top)
-                             (* mouse-scale (f32 36)) (* mouse-scale (f32 40))
-                             (pointer (u32 20))))
-        (:mouse-button-down (let ((button (button (u8 24))))
-                              (when button (list :mouse-down button (u8 26) (pointer (u32 20))
-                                                 (- (* mouse-scale (f32 28)) left) (- (* mouse-scale (f32 32)) top)))))
-        (:mouse-button-up (let ((button (button (u8 24)))) (when button (list :mouse-up button))))
+                             (* mouse-scale (f32 36)) (* mouse-scale (f32 40)) (pointer (u32 20))))
+        ((:mouse-button-down :mouse-button-up)
+         (let ((button (button (u8 24))) (x (- (* mouse-scale (f32 28)) left)) (y (- (* mouse-scale (f32 32)) top)))
+           (cond ((null button) nil)
+                 ((eq kind :mouse-button-up) (list :mouse-up button))
+                 (t (list :mouse-down button (u8 26) (pointer (u32 20)) x y)))))
         (:mouse-wheel (list :wheel (f32 24) (f32 28)))
-        (:finger-down (finger :finger-down))
-        (:finger-motion (finger :finger-move))
+        ((:finger-down :finger-motion) (finger (if (eq kind :finger-down) :finger-down :finger-move)))
         ((:finger-up :finger-canceled) (list :finger-up (cffi:mem-ref event :uint64 24)))
         ;; As far as the wheel would have to turn: 1.15 is what a notch of it zooms in many programs.
         (:pinch-update (list :wheel 0.0 (/ (log (max 0.01 (f32 16))) (log 1.15))))
@@ -226,7 +229,8 @@ structures of SDL_events.h, which SDL promises not to move."
         (:gamepad-added (sdl-open-gamepad (u32 16)) (list :gamepad-added (u32 16)))
         (:gamepad-removed (list :gamepad-removed (u32 16)))
         (:audio-device-added (unless (truep (u8 20)) '(:sound-device-added))) ; not a microphone
-        (:drop-file (list :drop-file (text 40)))))))
+        (:drop-file (list :drop-file (text 40)))
+        (t (plain-event kind))))))
 
 (defvar *cursors*
   '(:default 0 :text 1 :wait 2 :crosshair 3 :resize-nwse 5 :resize-nesw 6 :resize-x 7 :resize-y 8

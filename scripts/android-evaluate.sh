@@ -5,7 +5,7 @@
 set -eu
 id=${2:-org.raclette.examples}
 quoted=$(printf %s "$1" | sed "s/'/'\\\\''/g")
-before=$(adb shell date +%s.000)
+before=$(adb shell date +%s.%N | cut -c 1-14)
 adb shell "am broadcast -p '$id' -a org.raclette.EVALUATE --es lisp '$quoted'" > /dev/null
 for try in 1 2 3 4 5 6 7 8 9 10; do
   sleep 0.2

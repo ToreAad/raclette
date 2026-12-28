@@ -372,6 +372,19 @@ In a field of text they move the cursor, and Tab leaves it. In `do-visible` and
 
 A widget of your own made with `invisible-button` takes part like the others.
 
+## Fingers
+
+A finger that moves scrolls the pane under it, and what it came down on is not clicked. A slider is pulled sideways,
+and what is a [drag source](#drag-and-drop) is picked up by resting on it a moment. To rest half a second is the right
+button, as `item-clicked-p :right` and `context-menu` have it. A tap on a `drag` or a `number-field` lets it be typed.
+
+`*touch-sizes*` has measures that fingers can hit. On [Android](android.md) they are in the style from the start; on a
+computer with a touch screen, put them there:
+
+```lisp
+(setf ui:*style* (append ui:*touch-sizes* ui:*dark-style*))
+```
+
 ## Docking
 
 `dock-space` gives the window over to a dock. Any window can then be dragged into it, by

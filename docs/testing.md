@@ -60,13 +60,15 @@ in a frame of the window, as `*where*` is above.
 | | |
 |---|---|
 | `(:mouse-move x y)` | `(:mouse-move x y dx dy :touch)` is a finger |
-| `(:mouse-down button)`, `(:mouse-up button)` | `(:mouse-down :left 2)` is a double click |
+| `(:mouse-down button)`, `(:mouse-up button)` | `(:mouse-down :left 2)` is a double click, `(:mouse-down :left 1 :touch x y)` a finger |
+| `(:finger-down id x y)`, `(:finger-move id x y)`, `(:finger-up id)` | for `fingers`; the first finger also has the events of the mouse |
 | `(:wheel x y)` | y is positive away from the user |
 | `(:key-down key)`, `(:key-up key)` | `(:key-down key repeated character modifiers)`: whether it repeats, the sign printed on it, and a list of what is held: `:shift`, `:ctrl`, `:alt`, `:altgr`, `:super` |
 | `(:text string)` | what is typed in a text field |
 | `(:drop-file path)` | |
 | `(:gamepad-down id button)`, `(:gamepad-up id button)`, `(:gamepad-axis id axis value)` | |
 | `(:resize width height density)`, `(:focus)`, `(:focus-lost)`, `(:exposed)`, `(:sound-device-added)`, `(:close)` | |
+| `(:background)`, `(:foreground)`, `(:keyboard-hidden)`, `(:back)` | on [Android](android.md) |
 
 Two things to know. A user interface needs a frame or two before windows that fit their
 contents have found their size, so draw a few before you click. And a click takes
