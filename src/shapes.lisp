@@ -252,6 +252,39 @@ shape is drawn fainter, and its points are moved in by half of its width only, o
         fringe
         (min fringe (path-width path n)))))
 
+(defun find-bridges (path n)
+  "For each line of the N points of PATH, from its point to the next, the line that goes the same way back, or N
+if none does. A path goes in to a hole and out again by two such lines, which are inside the shape and no edge of it."
+  (declare (type f32-vector path) (type index n))
+  (let ((twins (make-u32-vector n)))
+    (fill twins n)
+    (dotimes (i n twins)
+      (let ((i1 (if (= (1+ i) n) 0 (1+ i))))
+        (when (and (= (aref twins i) n) (not (same-point-p path i i1)))
+          (loop for j of-type index from (1+ i) below n
+                when (and (= (aref twins j) n) (same-point-p path i (if (= (1+ j) n) 0 (1+ j))) (same-point-p path i1 j))
+                  do (setf (aref twins i) j (aref twins j) i)
+                     (return)))))))
+
+(declaim (inline lines-at))
+(defun lines-at (twins i n)
+  "The lines that come to the point I of N and leave it, as values. A bridge to a hole is no edge, so where one of
+the two is a bridge, the edge goes on with the line beyond the other side of the bridge."
+  (declare (type (or null u32-vector) twins) (type index i n))
+  (let ((before (if (zerop i) (1- n) (1- i))) (after i))
+    (declare (type index before after))
+    (when twins
+      ;; Beyond a bridge there may be another, where two holes hang by the same point.
+      (loop repeat n
+            for back = (aref twins before)
+            while (< back n)
+            do (setf before (if (zerop back) (1- n) (1- back))))
+      (loop repeat n
+            for out = (aref twins after)
+            while (< out n)
+            do (setf after (if (= (1+ out) n) 0 (1+ out)))))
+    (values before after)))
+
 (defun fill-path (color)
   "Fill the path with COLOR and start a new one. The path may have dents, but must not
 cross itself."
@@ -264,33 +297,75 @@ cross itself."
       (multiple-value-bind (clockwise fan) (path-shape path n)
         (let* ((normals (path-normals list n t)) (clear (logandc2 color 255))
                (triangles (if fan nil (cut-ears path n clockwise)))
+               ;; Only a shape with dents can have a hole, and the edge has a rim where it is no bridge to one.
+               (twins (if fan nil (find-bridges path n))) (edges (if twins (count n twins) n))
                (half (* (if clockwise 0.5 -0.5) width)) (beyond (- (if clockwise fringe (- fringe)) half)))
-          (declare (type f32-vector normals) (type single-float half beyond) (type (or null u32-vector) triangles))
-          (with-geometry ((* 2 n) (+ (* 3 (- n 2)) (* 6 n)))
+          (declare (type f32-vector normals) (type single-float half beyond) (type (or null u32-vector) triangles twins)
+                   (type index edges))
+          (with-geometry ((* 2 n) (+ (* 3 (- n 2)) (* 6 edges)))
             (dotimes (i n)
-              (multiple-value-bind (dx dy) (joint normals (if (zerop i) (1- n) (1- i)) i)
-                (let ((x (aref path (* 2 i))) (y (aref path (1+ (* 2 i)))))
-                  (vertex (- x (* half dx)) (- y (* half dy)) 0.0 white white color)
-                  (vertex (+ x (* beyond dx)) (+ y (* beyond dy)) 0.0 white white clear))))
+              (multiple-value-bind (before after) (lines-at twins i n)
+                (multiple-value-bind (dx dy) (joint normals before after)
+                  (let ((x (aref path (* 2 i))) (y (aref path (1+ (* 2 i)))))
+                    (vertex (- x (* half dx)) (- y (* half dy)) 0.0 white white color)
+                    (vertex (+ x (* beyond dx)) (+ y (* beyond dy)) 0.0 white white clear)))))
             (if triangles
                 (loop for i across triangles do (corner (* 2 i)))
                 (loop for i of-type index from 2 below n
                       do (corners 0 (* 2 (1- i)) (* 2 i))))
             (dotimes (i n)
               (let ((a (* 2 i)) (b (if (= (1+ i) n) 0 (* 2 (1+ i)))))
-                (corners a (1+ a) (1+ b) a (1+ b) b)))))))
+                (unless (and twins (< (aref twins i) n))
+                  (corners a (1+ a) (1+ b) a (1+ b) b))))))))
     (path-begin)))
 
-(defun blunt-corner (x y ax ay bx by inner outer color)
+(declaim (inline line-before))
+(defun line-before (i n closed)
+  "The line that comes to the point I of N. An open path has none to its first point, and the one from it will do."
+  (declare (type fixnum i n))
+  (cond ((plusp i) (1- i)) (closed (1- n)) (t 0)))
+
+(defun corner-reach (normals before i outer)
+  "How far from the corner between the lines BEFORE and I their sides meet on the inside of it, OUTER from the
+middle of each. That is nowhere if they go back the way they came."
+  (declare (type f32-vector normals) (type index before i) (type single-float outer))
+  (let* ((x (* 0.5 (+ (aref normals (* 2 before)) (aref normals (* 2 i)))))
+         (y (* 0.5 (+ (aref normals (1+ (* 2 before))) (aref normals (1+ (* 2 i))))))
+         (square (+ (* x x) (* y y))))
+    (if (< square 1e-5)
+        1e30
+        (* outer (sqrt (the (single-float 0.0) (max 0.0 (- (/ square) 1.0))))))))
+
+(defun inner-miter (path normals before i n closed outer)
+  "Where the lines BEFORE and I, which make a sharp corner at the point I of the N of PATH, meet on the inside of it,
+OUTER from the middle of each. Three values: the direction to there from the corner, as JOINT has it but as long as
+it must be, and the side of the lines that is the inside, 1.0 or -1.0. The side is 0.0 if there is no such place:
+if one of the lines is too short for it, with what the corner at its other end takes of it."
+  (declare (type f32-vector path normals) (type index before i n) (type single-float outer))
+  (flet ((left (line from to)           ; what the corner between the lines FROM and TO leaves of LINE
+           (let* ((end (if (= (1+ line) n) 0 (1+ line)))
+                  (dx (- (aref path (* 2 end)) (aref path (* 2 line))))
+                  (dy (- (aref path (1+ (* 2 end))) (aref path (1+ (* 2 line))))))
+             (- (sqrt (the (single-float 0.0) (+ (* dx dx) (* dy dy)))) (corner-reach normals from to outer)))))
+    (let* ((ax (aref normals (* 2 before))) (ay (aref normals (1+ (* 2 before))))
+           (bx (aref normals (* 2 i))) (by (aref normals (1+ (* 2 i))))
+           (mx (* 0.5 (+ ax bx))) (my (* 0.5 (+ ay by))) (square (+ (* mx mx) (* my my)))
+           (reach (corner-reach normals before i outer)) (next (if (and closed (= (1+ i) n)) 0 (1+ i))))
+      (if (or (> reach (left before (line-before before n closed) before)) (> reach (left i i next)))
+          (values 0.0 0.0 0.0)
+          (values (/ mx square) (/ my square) (if (plusp (- (* ax by) (* ay bx))) -1.0 1.0))))))
+
+(defun blunt-corner (x y ax ay bx by inner outer color miter)
   "Fill the gap on the outside of a sharp corner at X, Y, up to a tip half the thickness away.
-AX, AY and BX, BY are the normals of the two lines, which end straight across."
+AX, AY and BX, BY are the normals of the two lines, which end straight across there. If MITER, they
+end on the inside where INNER-MITER says, and this fills what is between their ends there too."
   (declare (type single-float x y ax ay bx by inner outer) (type color color))
   (let* ((tx (- by ay)) (ty (- ax bx)) (length (sqrt (the (single-float 0.0) (+ (* tx tx) (* ty ty)))))
          (tx (/ tx length)) (ty (/ ty length)) (white +white-spot+) (clear (logandc2 color 255))
          (side (if (plusp (+ (* ax tx) (* ay ty))) 1.0 -1.0))
          (ax (* side ax)) (ay (* side ay)) (bx (* side bx)) (by (* side by)))
     (declare (type single-float tx ty side ax ay bx by))
-    (with-geometry (7 18)
+    (with-geometry ((if miter 8 7) (if miter 24 18))
       (vertex x y 0.0 white white color)
       (macrolet ((edge (dx dy)
                    `(progn (vertex (+ x (* inner ,dx)) (+ y (* inner ,dy)) 0.0 white white color)
@@ -298,13 +373,11 @@ AX, AY and BX, BY are the normals of the two lines, which end straight across."
         (edge ax ay) (edge tx ty) (edge bx by))
       (corners 0 1 3 0 3 5
                1 2 4 1 4 3
-               3 4 6 3 6 5))))
-
-(declaim (inline line-before))
-(defun line-before (i n closed)
-  "The line that comes to the point I of N. An open path has none to its first point, and the one from it will do."
-  (declare (type fixnum i n))
-  (cond ((plusp i) (1- i)) (closed (1- n)) (t 0)))
+               3 4 6 3 6 5)
+      (when miter
+        (let* ((mx (* 0.5 (+ ax bx))) (my (* 0.5 (+ ay by))) (square (+ (* mx mx) (* my my))))
+          (vertex (- x (/ (* inner mx) square)) (- y (/ (* inner my) square)) 0.0 white white color)
+          (corners 0 5 7 0 7 1))))))
 
 (defun stroke-lines (path normals n sharp closed inner outer color)
   "Draw the lines between the N points of PATH. SHARP is how many of the corners are sharp: there
@@ -313,11 +386,11 @@ each line ends straight across, and others share an end."
   (let ((white +white-spot+) (clear (logandc2 color 255)) (at 0))
     (declare (type index at))
     (with-geometry ((* 4 (+ n sharp)) (* 18 (if closed n (1- n))))
-      (macrolet ((across (dx dy)        ; four points, and AT is the first
+      (macrolet ((across (dx dy &optional (ex dx) (ey dy)) ; four points, and AT is the first: two each way
                    `(progn (vertex (+ x (* outer ,dx)) (+ y (* outer ,dy)) 0.0 white white clear)
                            (vertex (+ x (* inner ,dx)) (+ y (* inner ,dy)) 0.0 white white color)
-                           (vertex (- x (* inner ,dx)) (- y (* inner ,dy)) 0.0 white white color)
-                           (vertex (- x (* outer ,dx)) (- y (* outer ,dy)) 0.0 white white clear)))
+                           (vertex (- x (* inner ,ex)) (- y (* inner ,ey)) 0.0 white white color)
+                           (vertex (- x (* outer ,ex)) (- y (* outer ,ey)) 0.0 white white clear)))
                  (join (a b)
                    `(dotimes (k 3)
                       (corners (+ ,a k) (+ ,b k) (+ ,b k 1) (+ ,a k) (+ ,b k 1) (+ ,a k 1)))))
@@ -325,8 +398,14 @@ each line ends straight across, and others share an end."
           (let ((x (aref path (* 2 i))) (y (aref path (1+ (* 2 i)))) (before (line-before i n closed)))
             (when (plusp i) (join (- at 4) at))
             (cond ((sharp-p normals before i)
-                   (across (aref normals (* 2 before)) (aref normals (1+ (* 2 before))))
-                   (across (aref normals (* 2 i)) (aref normals (1+ (* 2 i))))
+                   ;; On the outside each line ends straight across. On the inside they end where they
+                   ;; meet, if they do, so that neither lies on the other.
+                   (multiple-value-bind (jx jy side) (inner-miter path normals before i n closed outer)
+                     (let* ((ax (aref normals (* 2 before))) (ay (aref normals (1+ (* 2 before))))
+                            (bx (aref normals (* 2 i))) (by (aref normals (1+ (* 2 i))))
+                            (left (plusp side)) (right (minusp side)))
+                       (across (if left jx ax) (if left jy ay) (if right jx ax) (if right jy ay))
+                       (across (if left jx bx) (if left jy by) (if right jx bx) (if right jy by))))
                    (setf at (+ at 8)))
                   (t (multiple-value-bind (dx dy) (joint normals before i) (across dx dy))
                      (setf at (+ at 4))))))
@@ -353,7 +432,8 @@ goes back to where it began. Corners are pointed, but very sharp ones are blunt.
                 (incf sharp)
                 (blunt-corner (aref path (* 2 i)) (aref path (1+ (* 2 i)))
                               (aref normals (* 2 before)) (aref normals (1+ (* 2 before)))
-                              (aref normals (* 2 i)) (aref normals (1+ (* 2 i))) inner outer color))))
+                              (aref normals (* 2 i)) (aref normals (1+ (* 2 i))) inner outer color
+                              (/= 0.0 (nth-value 2 (inner-miter path normals before i n closed outer)))))))
           (stroke-lines path normals n sharp closed inner outer color)))
       (path-begin))))
 

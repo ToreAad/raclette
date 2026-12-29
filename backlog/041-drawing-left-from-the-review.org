@@ -1,6 +1,6 @@
 #+TITLE: 041 What is left of the review of drawing
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DOING
 :EPIC: Drawing
 :DEPENDS: 034
 :CREATED: 2026-12-29
@@ -32,6 +32,25 @@ The three defects of 034 that were not put right there are, and the first of the
 - A scene in =tests/gl.lisp= with a canvas cleared to =+blank+= is the same both ways
 - A see-through line with a sharp corner has one layer everywhere, and a path with a hole no hairline, in tests
 - =just check= passes
+
+* Results so far
+The lines were done on 2026-12-29: one new test of 60 checks, and two checks more in =paths-with-dents-are-filled=. The
+canvas waits for the decision, and the item is open until then.
+
+** Lines
+- =stroke-lines= and =blunt-corner=: at a sharp corner each line still ends straight across on the outside, but on the
+  inside both end where their sides meet (=inner-miter=), and =blunt-corner= fills what is between the three ends. A
+  half-clear line with a corner of 8 or of 28 degrees, 1, 2 and 6 thick, open and closed, has no pixel darker than one
+  layer and half the ink of a black one (=a-sharp-corner-has-one-layer=; before, 38 of its 60 checks fail)
+- The sides meet a long way from a very sharp corner: the thickness by the tangent of half of it. If that is more than
+  the line has left, with what the corner at its other end takes (=corner-reach=), the lines end straight across as
+  before and lie on each other. So do lines that are thicker than they are apart all the way, as in a triangle that is
+  narrower than its line: to lay those once, the outline of all of them together would have to be found, which is
+  another piece of work and not begun
+- =fill-path=: =find-bridges= finds the lines of a path that have another going the same way back, and =lines-at= takes
+  the corner at each end of such a line from the two real edges there. They get no rim. The path with a hole of the
+  tests is black along its bridge, which was at 75 %, and the same either way round
+- The triangles are the same in both renderers, so =tests/gl.lisp= needed nothing new; it passes
 
 * Clarification reminder
 If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.

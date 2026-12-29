@@ -51,7 +51,12 @@ do not change once made, so `eq` tells whether a new command is needed.
 - **A clip is upright,** since it is what a graphics card cuts by. Of a rectangle that is turned, it is the
   upright one around it.
 - **A path is filled from its first point** if triangles from there cover it, as they do when it
-  has no dents. If not, corners that have nothing else in them are cut off one after another.
+  has no dents. If not, corners that have nothing else in them are cut off one after another. A path goes in to a hole
+  and out again by the same two points, and the lines between them, which are known by that, get no rim.
+- **A corner of a line is pointed, and a very sharp one is blunt,** since its point would be far away. There each line
+  ends straight across on the outside, with the gap between them filled, and on the inside where the two meet, so that a
+  colour that is seen through is laid once. If a line is too short for that, they end straight across there too and lie
+  on each other.
 - **Rounded rectangles and circles are not paths,** though a path would do. They are most of
   what a user interface draws, and at each of their points it is known which way is out.
 - **Text and shapes share one image,** the atlas: glyphs are drawn into it the first time they

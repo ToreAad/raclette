@@ -113,7 +113,11 @@
         (dolist (points (list points (reverse points) (append (nthcdr 3 points) (subseq points 0 3))))
           (is (near (area points) (fill-points points) (* 0.03 (area points))))))
       (is (= rl:+white+ (rl:pixel (nth-value 1 (fill-points comb)) 65 60)))
-      (is (= rl:+white+ (rl:pixel (nth-value 1 (fill-points frame)) 50 50))))
+      (is (= rl:+white+ (rl:pixel (nth-value 1 (fill-points frame)) 50 50)))
+      ;; The way in to the hole and out of it again is not seen.
+      (dolist (points (list frame (reverse frame)))
+        (let ((image (nth-value 1 (fill-points points))))
+          (is (loop for x from 11 to 28 always (= rl:+black+ (rl:pixel image x x)))))))
     ;; One that crosses itself is filled somehow, and comes to an end.
     (finishes (fill-points '((10 10) (90 90) (90 10) (10 90) (50 0))))))
 
@@ -152,6 +156,19 @@
                    (rl:draw-lines '(50 30 80 81.96 20 81.96) rl:+black+ :thickness 8 :closed t))))
       (is (near-color rl:+black+ (rl:pixel image 50 25)))
       (is (= rl:+white+ (rl:pixel image 50 18))))))
+
+(test a-sharp-corner-has-one-layer
+  ;; Two lines that end straight across lie on each other on the inside of a corner, which a colour
+  ;; that is seen through shows.
+  (dolist (points '((30 90 50 10 70 90) (70 90 50 10 30 90) (10 40 80 45 10 50) (80 40 10 45 80 50) (20 20 80 80 26 14)))
+    (dolist (thickness '(1 2 6))
+      (dolist (closed '(nil t))
+        (flet ((draw (color) (ink-area (lambda () (rl:draw-lines points color :thickness thickness :closed closed)))))
+          (multiple-value-bind (ink image) (draw #x00000080)
+            (is (<= 120 (loop for pixel across (rl:image-pixels image) minimize (rl:red pixel)))
+                "~S, ~D thick~:[~;, closed~], is darker somewhere than one layer." points thickness closed)
+            (is (near (draw rl:+black+) (* 2 ink) (+ 2 (* 0.02 ink)))
+                "~S, ~D thick~:[~;, closed~]" points thickness closed)))))))
 
 (test alpha-blends
   (let ((image (rl:with-image (8 8) (rl:clear rl:+black+) (rl:draw-rectangle 0 0 8 8 #xFFFFFF80))))
