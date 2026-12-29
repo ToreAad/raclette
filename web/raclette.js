@@ -282,7 +282,14 @@ export async function open(create, canvas, main,
     const codes = Uint32Array.from(text, (char) => char.codePointAt(0));
     const place = module._malloc(4 * codes.length + 4);
     module.HEAPU32.set(codes, place >> 2);
-    try { return call(place, codes.length); } finally { module._free(place); }
+    const top = module.stackSave();
+    try {
+      return call(place, codes.length);
+    } catch (error) {                   // not a Lisp error: the browser's own stack ran out, perhaps
+      module.stackRestore(top);
+      module._raclette_recover();
+      throw error;
+    } finally { module._free(place); }
   }
 
   const times = { frames: 0, total: 0, worst: 0 };

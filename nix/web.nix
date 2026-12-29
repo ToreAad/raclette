@@ -50,10 +50,12 @@ stdenv.mkDerivation {
       # The garbage collector finds Lisp objects on the stack only if the linker
       # spills pointers there, and that pass needs the names of functions.
       -O0 --profiling-funcs -sBINARYEN_EXTRA_PASSES=--spill-pointers
-      -sSTACK_SIZE=4194304 -sALLOW_MEMORY_GROWTH=1
+      # The interpreter of ECL takes 9 kB of this stack for each call, with all its pointers there. More
+      # than this, and the browser's own stack runs out first: see "A page has two stacks" in design.md.
+      -sSTACK_SIZE=16777216 -sALLOW_MEMORY_GROWTH=1
       -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2
       -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web -lidbfs.js
-      -sEXPORTED_RUNTIME_METHODS=HEAPU32,FS,IDBFS -sEXPORTED_FUNCTIONS=_main,_malloc,_free
+      -sEXPORTED_RUNTIME_METHODS=HEAPU32,FS,IDBFS,stackSave,stackRestore -sEXPORTED_FUNCTIONS=_main,_malloc,_free
       --embed-file assets@/assets
       ${lib.optionalString single "-sSINGLE_FILE=1"}
       ${lib.concatMapStringsSep " " (f: "--embed-file ${directory}/${f}@/${directory}/${f}") files}

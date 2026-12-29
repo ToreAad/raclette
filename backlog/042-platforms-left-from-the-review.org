@@ -1,6 +1,6 @@
 #+TITLE: 042 What is left of the review of SDL, the page and Android
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DOING
 :EPIC: Platforms and shipping
 :DEPENDS: 039
 :CREATED: 2026-12-29
@@ -24,12 +24,27 @@ What 039 could not put right, or not try, is settled on the machines it needs.
 ** Not solved
 - =src/sdl.lisp=, =quit-sdl=: closing a window puts SBCL's own handler of SIGTERM back, not the one that was there. SBCL
   2.6.9 does not say which handler a signal has. Either it learns to, or =run= takes the handler to put back
-- In a page, endless recursion ends the tab of Chromium ("Target crashed") instead of signalling a condition. ECL
-  checks its stack against a limit of its own, and the page has 4 MB (=nix/web.nix=, =STACK_SIZE=), with the calls of
-  WebAssembly on another stack that the browser keeps. To try: tell ECL the size (=ECL_OPT_C_STACK_SIZE= in
-  =web/raclette.c=), and see which of the two stacks runs out first
 - =save-screenshot= in the frame of =(:background)= gets nothing on Android. The screen could be drawn on a canvas in
   that frame instead, if somebody needs the picture
+
+* Results so far
+** A page and endless recursion, done on 2026-12-29
+It was not endless recursion only: a recursion 600 calls deep, evaluated in the page, ended the tab.
+- The browser's log says why: a write far outside the memory of the page, from a stack pointer below nothing. The
+  stack in memory was full, and ECL had not seen it. ECL knew the size, 4 MB, and looks at the entry of its
+  interpreter, but it keeps only 32 kB for what comes after the last look, and the interpreter takes 9 kB for each call
+  there, since all its pointers are put on that stack for the garbage collector. =web/raclette.c= now keeps 256 kB
+  (=ECL_OPT_C_STACK_SAFETY_AREA=), and the stack is 16 MB (=nix/web.nix=). Then =ext:stack-overflow= is signalled some 1800
+  calls deep, again and again, and each time the page goes on: tried with five in a row
+- A larger stack does not give more: with 64 MB the browser's own stack runs out first, at some 3500 calls, and with
+  the browser's first compiler, which a new page runs on for a while, at 100 to 200 (=--js-flags=--liftoff-only=). That
+  is an exception of JavaScript, thrown through all of the Lisp. It left the stack in memory where it was, and the
+  bindings, frames and history of Lisp too: =(si::bds-top)=, =(si::frs-top)= and =(si::ihs-top)= were 1, 1, 1 before two
+  of them and 5, 5, 219 after. Now =send= in =web/raclette.js= puts the stack back and calls =raclette_recover=, and they
+  are 1, 1, 1 after
+- =web/check.mjs= has "endless recursion is a condition or an exception, and leaves nothing behind"; =just test-web= passes
+- What is left of it: Lisp that is compiled does not ask ECL about the stack, so it always ends by the browser's; and
+  no =unwind-protect= is run when it does. Both are said in =docs/web.md= and =design.md=, "A page has two stacks"
 
 * Acceptance criteria
 - Each point is tried on the machine it needs, and put right or struck out with the reason

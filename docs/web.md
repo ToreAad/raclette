@@ -85,7 +85,11 @@ neither Nix nor a compiler.
   [on Android](android.md).
 - **The browser may take the graphics card away,** when the computer sleeps or too many pages draw. The program gets no
   frames until it is back, and then draws as before; what was drawn on a canvas is lost.
-- **Endless recursion may end the page itself,** before any condition is signalled for it.
+- **Recursion goes less deep than on the desktop,** and there are two stacks that may run out. What the page evaluates
+  goes some 1800 calls deep, and then there is a `serious-condition` to handle, `ext:stack-overflow`. The program itself,
+  which is compiled, goes on until the browser's own stack ends, and so may what is evaluated in a page that has just
+  been opened. Then nothing of `unwind-protect` is run, and JavaScript says "Maximum call stack size exceeded": to the
+  one who asked for an evaluation, after which the page is as it was, or as the message of a program that ended in a frame.
 
 ## Speed
 

@@ -142,6 +142,13 @@ functions of OpenGL under the same names. There `define-foreign` compiles a call
 - **Each event of a pointer is asked which buttons are down,** since a browser says `pointerdown` only for the first button
   and `pointerup` only for the last. A finger has the events of a finger, the first one those of the mouse too, and two
   that move apart turn the wheel, all as SDL has it on a telephone.
+- **A page has two stacks,** and either may run out. One is in its memory, 16 MB, where ECL keeps what the garbage
+  collector must find; ECL watches it and signals `ext:stack-overflow`, with 256 kB kept for doing so, since its interpreter
+  takes 9 kB there for each call and the 32 kB that ECL keeps by itself were passed without notice: the tab ended.
+  The other is the browser's, for the calls themselves, which nobody can ask about. When that runs out the browser throws
+  an exception through all of the Lisp, which unwinds nothing; so `send` in `web/raclette.js` puts the stack in memory
+  back, and `raclette_recover` the bindings and frames of Lisp, to where they were when the page called. What
+  `unwind-protect` would have done is not done.
 - **A WebGL context that is lost** stops the frames until the browser gives it back. The page then says `(:card-lost)`, and
   `renew-card` begins anew as on Android.
 - **No library comes along.** `ecl/shims.lisp` has the few functions of CFFI, trivial-garbage,

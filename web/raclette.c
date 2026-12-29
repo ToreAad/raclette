@@ -44,7 +44,24 @@ int page_open(const void *title, int length, int width, int height, int resizabl
 
 /* What the page calls. */
 
+/* The stack of the browser may run out before the one ECL watches, and then the call ends in JavaScript
+ * with nothing unwound. So where the stacks of Lisp were is kept, for the page to put them back. */
+static struct { cl_index bindings; struct ecl_frame *frames; struct ecl_ihs_frame *history; cl_object *values; } before;
+
+EMSCRIPTEN_KEEPALIVE void raclette_recover(void) {
+  cl_env_ptr env = ecl_process_env();
+  ecl_bds_unwind(env, before.bindings);
+  env->frs_stack.top = before.frames;
+  env->ihs_stack.top = before.history;
+  env->run_stack.top = before.values;
+}
+
 static int call(const char *name, const uint32_t *text, int length) {
+  cl_env_ptr env = ecl_process_env();
+  before.bindings = env->bds_stack.top - env->bds_stack.org;
+  before.frames = env->frs_stack.top;
+  before.history = env->ihs_stack.top;
+  before.values = env->run_stack.top;
   cl_object string = ecl_alloc_simple_extended_string(length);
   memcpy(string->string.self, text, 4 * length);
   return cl_funcall(2, cl_symbol_function(ecl_make_symbol(name, "RACLETTE")), string) != ECL_NIL;
@@ -55,6 +72,9 @@ EMSCRIPTEN_KEEPALIVE int raclette_step(const uint32_t *events, int length) { ret
 EMSCRIPTEN_KEEPALIVE int raclette_evaluate(const uint32_t *text, int length) { return call("WEB-EVALUATE", text, length); }
 
 int main(int argc, char **argv) {
+  /* ECL keeps 32 kB of the stack for what a stack that is full needs, and here the interpreter alone takes
+   * 9 kB for each call, with all its pointers on the stack: see nix/web.nix. */
+  ecl_set_option(ECL_OPT_C_STACK_SAFETY_AREA, 256 * 1024);
   cl_boot(argc, argv);
   /* The ECL that compiled the Lisp has threads, and its DEFSTRUCT calls
    * MP:REMCAS, which has nothing to do in this one. */

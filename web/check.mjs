@@ -141,6 +141,14 @@ check("a second button is heard of while the first is down",
 
 const error = await evaluate("(car 1)");
 check("an error is a condition, not a crash", error.startsWith("error:"), error);
+// Either of the two stacks may run out first: see "A page has two stacks" in design.md.
+const depth = "(list (si::bds-top) (si::frs-top) (si::ihs-top))";
+const shallow = await evaluate(depth);
+const deep = await evaluate("(labels ((f (n) (1+ (f (1+ n))))) (f 0))").catch((error) => String(error));
+const then = await evaluate(depth);
+check("endless recursion is a condition or an exception, and leaves nothing behind",
+      (deep.startsWith("error: C-STACK overflow") || deep.includes("call stack size")) && then === shallow,
+      [deep, shallow, then].join(" "));
 const id = await evaluate(`(let ((id (raclette.ui::make-id "pane" 12345)))
   (list raclette.ui::+id-mask+ (typep id 'fixnum) (<= 0 id raclette.ui::+id-mask+)))`);
 check("an id is as large as a fixnum of the page", id === "(536870911 T T)", id);await evaluate("(raclette:call-in-window #'raclette:close-window)");
