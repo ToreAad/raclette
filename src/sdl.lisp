@@ -54,7 +54,8 @@ precision highp float; precision highp int;" "How a shader for this OpenGL begin
   (sdl-stop-text-input "SDL_StopTextInput" :uint32 (window :pointer))
   (sdl-set-text-input-area "SDL_SetTextInputArea" :uint32 (window :pointer) (rectangle :pointer) (cursor :int))
   (sdl-create-properties "SDL_CreateProperties" :uint32)
-  (sdl-set-number-property "SDL_SetNumberProperty" :uint32 (properties :uint32) (name :string) (value :int))
+  (sdl-destroy-properties "SDL_DestroyProperties" :void (properties :uint32))
+  (sdl-set-number-property "SDL_SetNumberProperty" :uint32 (properties :uint32) (name :string) (value :int64))
   (sdl-poll-event "SDL_PollEvent" :uint32 (event :pointer))
   (sdl-wait-event-timeout "SDL_WaitEventTimeout" :uint32 (event :pointer) (milliseconds :int32))
   (sdl-create-system-cursor "SDL_CreateSystemCursor" :pointer (cursor :int))
@@ -65,6 +66,8 @@ precision highp float; precision highp int;" "How a shader for this OpenGL begin
   (sdl-set-clipboard-text "SDL_SetClipboardText" :uint32 (text :string))
   (sdl-free "SDL_free" :void (memory :pointer))
   (sdl-open-gamepad "SDL_OpenGamepad" :pointer (id :uint32))
+  (sdl-get-gamepad-from-id "SDL_GetGamepadFromID" :pointer (id :uint32))
+  (sdl-close-gamepad "SDL_CloseGamepad" :void (gamepad :pointer))
   (sdl-open-audio-device-stream "SDL_OpenAudioDeviceStream" :pointer
                                 (device :uint32) (spec :pointer) (callback :pointer) (data :pointer))
   (sdl-resume-audio-stream-device "SDL_ResumeAudioStreamDevice" :uint32 (stream :pointer))
@@ -181,6 +184,11 @@ system says so, and else the right Alt."
     (:window-focus-gained '(:focus))
     (:window-focus-lost '(:focus-lost))))
 
+(defun close-gamepad (id)
+  "Close the gamepad ID, which was opened when it was added."
+  (let ((gamepad (sdl-get-gamepad-from-id id)))
+    (unless (cffi:null-pointer-p gamepad) (sdl-close-gamepad gamepad))))
+
 (defun read-event (event mouse-scale &key (left 0.0) (top 0.0) (width 1.0) (height 1.0))
   "The raclette event for the SDL_Event at EVENT, or nil. MOUSE-SCALE turns SDL's
 coordinates into the window's, which begins at LEFT, TOP; WIDTH and HEIGHT are those of
@@ -227,7 +235,7 @@ structures of SDL_events.h, which SDL promises not to move."
            (list (if (eq kind :gamepad-button-down) :gamepad-down :gamepad-up)
                  (u32 16) (aref *gamepad-buttons* (u8 20)))))
         (:gamepad-added (sdl-open-gamepad (u32 16)) (list :gamepad-added (u32 16)))
-        (:gamepad-removed (list :gamepad-removed (u32 16)))
+        (:gamepad-removed (close-gamepad (u32 16)) (list :gamepad-removed (u32 16)))
         (:audio-device-added (unless (truep (u8 20)) '(:sound-device-added))) ; not a microphone
         (:drop-file (list :drop-file (text 40)))
         (t (plain-event kind))))))
@@ -251,7 +259,7 @@ structures of SDL_events.h, which SDL promises not to move."
   (left 0 :type fixnum) (top 0 :type fixnum) (bottom 0 :type fixnum)
   (screen-width 0 :type fixnum) (screen-height 0 :type fixnum)
   (wanted nil)                          ; the width and height it is to keep, if it is not resizable
-  (paused nil)                          ; another program has the screen
+  (paused nil)                          ; another program has the screen; :DRAWING in the frame that hears of it
   (ground 0) (light :unknown)           ; what the screen was cleared to, and whether Android was told it is light
   (later '())                           ; events for the next frame
   (sound nil) (opened (now))
@@ -268,6 +276,14 @@ structures of SDL_events.h, which SDL promises not to move."
 ;;; reads with its events as a request to close. SDL would do as much if nobody
 ;;; had the signal, but with the other signals let through meanwhile, and SBCL
 ;;; gives up when one of its own comes on top: that of a child that ended, say.
+
+#-ecl                                   ; which links C in, and looks nothing up
+(defun find-gl-function (name)
+  #-android (sdl-gl-get-proc-address name)
+  ;; OpenGL ES has no pixels of 32 bits, so for these two there is ecl/pixels.c.
+  #+android (find-sdl-function (if (member name '("glTexImage2D" "glReadPixels") :test #'string=)
+                                   (concatenate 'string "raclette_" name)
+                                   name)))
 
 (defvar *told-to-stop* nil "True from when the system asks the program to stop until a window hears of it.")
 
@@ -434,6 +450,9 @@ screen corrects a word with many backspaces and new letters at once, and a finge
 (defmethod backend-events :around ((desktop desktop) seconds)
   "As the method for all systems, with what only a telephone does."
   (cond ((desktop-paused desktop)
+         ;; SDL gives the context back itself, and expects to find it where it put it.
+         (when (eq (shiftf (desktop-paused desktop) t) :drawing)
+           (with-foreign-floats () (raclette-keep-context 0)))
          ;; Nothing can be drawn and nobody would see it, so wait here until the screen is ours again.
          (let ((events (loop for events = (call-next-method desktop 1.0)
                              until (or (find :foreground events :key #'first) (find :close events :key #'first))
@@ -446,19 +465,30 @@ screen corrects a word with many backspaces and new letters at once, and a finge
            (remove :card-lost events :key #'first)))
         (t
          (let* ((waiting (shiftf (desktop-later desktop) '()))
-                (events (append waiting (call-next-method desktop (if waiting 0.0 seconds)))))
-           (when (find :background events :key #'first)
-             (setf (desktop-paused desktop) t)
-             (when (not (member (desktop-sound desktop) '(nil :none)))
-               (with-foreign-floats () (sdl-pause-audio-stream-device (desktop-sound desktop)))))
-           (multiple-value-bind (now later) (split-events (remove :card-lost events :key #'first))
-             (setf (desktop-later desktop) later)
-             now)))))
+                (events (remove :card-lost (append waiting (call-next-method desktop (if waiting 0.0 seconds))) :key #'first)))
+           (cond ((find :background events :key #'first)
+                  (lose-screen desktop)
+                  events)               ; all of them: the frame after this one may never come
+                 (t (multiple-value-bind (now later) (split-events events)
+                      (setf (desktop-later desktop) later)
+                      now)))))))
+
+#+android
+(define-foreign (raclette-keep-context "raclette_keep_context" find-sdl-function) :int (keep :int))
+#+android
+(defun lose-screen (desktop)
+  "Another program has the screen. SDL put the OpenGL context away before it said so, and Android took the
+surface of the window. The frame that hears of it, in which a program saves what it would not lose, gets the
+context back without the window: PAUSED is then :DRAWING, and the frame reads its canvases and draws on them."
+  (with-foreign-floats ()
+    (unless (member (desktop-sound desktop) '(nil :none))
+      (sdl-pause-audio-stream-device (desktop-sound desktop)))
+    (setf (desktop-paused desktop) (if (plusp (raclette-keep-context 1)) :drawing t))))
 
 #+android
 (defmethod backend-draw :around ((desktop desktop) list width height)
   (declare (ignore list width height))
-  (unless (desktop-paused desktop) (call-next-method)))
+  (unless (eq (desktop-paused desktop) t) (call-next-method)))
 #+android
 (define-foreign (raclette-ground-is-light "raclette_ground_is_light" find-sdl-function) :void (light :int))
 #+android
@@ -490,6 +520,9 @@ True if SDL had something."
                       (read (read-event event scale :left (* scale (desktop-left desktop)) :top (* scale (desktop-top desktop))
                                                     :width (* scale (desktop-screen-width desktop))
                                                     :height (* scale (desktop-screen-height desktop)))))
+                 ;; A window that found nothing to play sound on looks again when there is something new.
+                 (when (and (eq (first read) :sound-device-added) (eq (desktop-sound desktop) :none))
+                   (setf (desktop-sound desktop) nil))
                  (cond ((eq (first read) :resized) (setf resized t))
                        (read (push read events))))))
         (when (and (plusp seconds) (wait-for-event event seconds))
@@ -522,7 +555,8 @@ A desktop has a keyboard already, which is always listened to."
             ;; The numbers are of android.text.InputType.
             (sdl-set-number-property properties "SDL.textinput.android.inputtype"
                                      (ecase kind (:text #x8001) (:lines #x28001) (:number #x3002) (:password #x81)))
-            (sdl-start-text-input-with-properties window properties))))))
+            (sdl-start-text-input-with-properties window properties)
+            (sdl-destroy-properties properties)))))) ; SDL has a copy of them
 
 (defmethod backend-set ((desktop desktop) what value)
   (with-foreign-floats ()

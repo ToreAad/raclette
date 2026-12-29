@@ -81,6 +81,11 @@ neither Nix nor a compiler.
 - **The browser must know WebAssembly's exceptions**, as Chrome 95, Firefox 100, Safari 15.2 and later do.
 - **Shaders** are GLSL ES 3.00, which is stricter: write `2.0`, not `2`, where a float is meant.
 - **Fixnums have 30 bits,** as WebAssembly here has words of 32.
+- **On a screen that is touched** the first finger is the mouse, `rl:fingers` has them all, and a pinch is the wheel, as
+  [on Android](android.md).
+- **The browser may take the graphics card away,** when the computer sleeps or too many pages draw. The program gets no
+  frames until it is back, and then draws as before; what was drawn on a canvas is lost.
+- **Endless recursion may end the page itself,** before any condition is signalled for it.
 
 ## Speed
 

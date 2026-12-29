@@ -23,7 +23,7 @@ await new Promise((done) => server.listen(0, "127.0.0.1", done));
 
 // Mesa draws, on the processor: see the check "web" in flake.nix.
 const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=gl-egl", "--ignore-gpu-blocklist"] });
-const page = await browser.newPage({ viewport: { width: 960, height: 800 } });
+let page = await browser.newPage({ viewport: { width: 960, height: 800 } });
 let failed = 0;
 const check = (what, right, got = "") => {
   console.log((right ? "ok    " : "FAILED ") + what + (right ? "" : ": " + got));
@@ -31,6 +31,32 @@ const check = (what, right, got = "") => {
 };
 const evaluate = (lisp) => page.evaluate((text) => window.raclette.evaluate(text), lisp);
 const message = () => page.evaluate(() => (document.querySelector("#message").hidden ? "" : document.querySelector("#message").textContent));
+
+// The events of all frames from now on are kept, for HAPPENED to tell of.
+const watch = () => evaluate(`(progn (defparameter cl-user::*seen* '())
+  (let ((step *web-step*))
+    (setf *web-step* (lambda () (prog1 (funcall step) (setf cl-user::*seen* (append cl-user::*seen* (input-events (win-input *open*)))))))))`);
+const happened = () =>
+  evaluate("(mapcar (lambda (event) (subseq event 0 2)) (remove :mouse-move cl-user::*seen* :key #'first))");
+const held = "(input-buttons-down (win-input *open*))";
+
+// How many pixels of the page are not as the one in its corner.
+async function lit() {
+  const picture = (await page.screenshot()).toString("base64");
+  return page.evaluate(async (picture) => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + picture;
+    await image.decode();
+    const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, image.width, image.height).data;
+    let count = 0;
+    for (let i = 0; i < pixels.length; i += 4)
+      if (pixels[i] !== pixels[0] || pixels[i + 1] !== pixels[1] || pixels[i + 2] !== pixels[2]) count++;
+    return count;
+  }, picture);
+}
 
 async function openExample(name) {
   await page.goto(`http://127.0.0.1:${server.address().port}/?example=${name}`);
@@ -82,31 +108,84 @@ check("what is saved is there the next time", kept === typed, kept);
 
 await openExample("hello");
 await page.mouse.click(300, 300);
-await evaluate(`(progn (defvar cl-user::*blocks* 0) (defvar cl-user::*seen* '())
-  (play-sound (make-sound-stream (lambda () (incf cl-user::*blocks*) (make-array 512 :initial-element 0.01)) :rate 22050))
-  (let ((step *web-step*))
-    (setf *web-step* (lambda () (prog1 (funcall step) (setf cl-user::*seen* (append cl-user::*seen* (input-events (win-input *open*)))))))))`);
+await evaluate(`(progn (defvar cl-user::*blocks* 0)
+  (play-sound (make-sound-stream (lambda () (incf cl-user::*blocks*) (make-array 512 :initial-element 0.01)) :rate 22050)))`);
+await watch();
 await page.evaluate(() => {
   const canvas = document.querySelector("canvas");
   window.raclette.key("left", true);
   for (const type of ["keydown", "keyup"])
     canvas.dispatchEvent(new KeyboardEvent(type, { key: type === "keydown" ? "Ø" : "ø", code: "Semicolon", bubbles: true }));
-  canvas.dispatchEvent(new PointerEvent("pointermove", { pointerType: "touch", clientX: 50, clientY: 90, bubbles: true }));
+  canvas.dispatchEvent(new PointerEvent("pointermove",
+                                        { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 90, bubbles: true }));
 });
 await page.waitForTimeout(1000);
 const blocks = Number(await evaluate("cl-user::*blocks*"));
 check("a stream is played as fast as it is heard", blocks > 25 && blocks < 80, blocks);
-const seen = await evaluate("(mapcar (lambda (event) (subseq event 0 2)) (remove :mouse-move (reverse cl-user::*seen*) :key #'first))");
+const seen = await happened();
 check("keys come from the page, and by what is printed on them",
       seen.includes("(:KEY-DOWN :LEFT)") && seen.includes("(:KEY-DOWN :Ø)") && seen.includes("(:KEY-UP :Ø)"), seen);
 const kind = await evaluate("(input-pointer (win-input *open*))");
 check("a finger is not a mouse", kind === ":TOUCH", kind);
 
+// A browser says pointerdown only for the first of two buttons, and pointerup only for the last.
+await page.mouse.move(200, 200);
+for (const [button, down] of [["left", true], ["right", true], ["left", false], ["right", false]]) {
+  await (down ? page.mouse.down({ button }) : page.mouse.up({ button }));
+  await page.waitForTimeout(100);
+}
+const pressed = (await happened()).replace(/\s+/g, " ");
+check("a second button is heard of while the first is down",
+      /MOUSE-DOWN :LEFT.*MOUSE-DOWN :RIGHT.*MOUSE-UP :LEFT.*MOUSE-UP :RIGHT/.test(pressed) && (await evaluate(held)) === "NIL",
+      pressed);
+
 const error = await evaluate("(car 1)");
 check("an error is a condition, not a crash", error.startsWith("error:"), error);
-await evaluate("(raclette:call-in-window #'raclette:close-window)");
+const id = await evaluate(`(let ((id (raclette.ui::make-id "pane" 12345)))
+  (list raclette.ui::+id-mask+ (typep id 'fixnum) (<= 0 id raclette.ui::+id-mask+)))`);
+check("an id is as large as a fixnum of the page", id === "(536870911 T T)", id);await evaluate("(raclette:call-in-window #'raclette:close-window)");
 await page.waitForTimeout(300);
 check("the window closes", (await message()) === "The window was closed.", await message());
+
+// Fingers, on a screen that has them.
+await page.close();
+page = await browser.newPage({ viewport: { width: 960, height: 800 }, hasTouch: true });
+await openExample("paint");
+await watch();
+const screen = await page.context().newCDPSession(page);
+const touch = async (type, ...points) => {
+  await screen.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  await page.waitForTimeout(150);
+};
+const fingers = "(list (length (input-fingers (win-input *open*))) (round (input-mouse-x (win-input *open*))))";
+await touch("touchStart", [200, 300]);
+const one = await evaluate(`(list ${fingers} ${held} (input-pointer (win-input *open*)))`);
+await touch("touchStart", [200, 300], [400, 300]);
+await touch("touchMove", [200, 300], [500, 300]);
+const two = await evaluate(`(list ${fingers} ${held})`);
+const pinched = Number(await evaluate("(reduce #'+ (remove :wheel cl-user::*seen* :key #'first :test-not #'eq) :key #'third)"));
+await touch("touchEnd");
+const none = await evaluate(`(list ${fingers} ${held})`);
+check("the first finger is the mouse, and the second is only a finger",
+      one === "((1 200) (:LEFT) :TOUCH)" && two === "((2 200) (:LEFT))" && none.startsWith("((0 ") && none.endsWith("NIL)"),
+      [one, two, none].join(" "));
+check("two fingers that go apart turn the wheel", pinched > 2.5 && pinched < 3.3, pinched);
+
+// The browser takes the graphics card away, and gives it back.
+await openExample("widgets");
+const drawn = await lit();
+const frames = await page.evaluate(() => {
+  window.card = document.querySelector("canvas").getContext("webgl2").getExtension("WEBGL_lose_context");
+  window.card.loseContext();
+  return window.raclette.times.frames;
+});
+await page.waitForTimeout(300);
+const back = await page.evaluate(() => { try { window.card.restoreContext(); return ""; } catch (error) { return String(error); } });
+await page.waitForTimeout(800);
+const again = await lit(), later = await page.evaluate(() => window.raclette.times.frames);
+check("a graphics card that was lost is drawn on again",
+      back === "" && (await message()) === "" && later > frames + 3 && drawn > 10000 && Math.abs(again - drawn) < drawn / 50,
+      [back, await message(), frames, later, drawn, again].join(" "));
 
 await page.goto("file://" + process.argv[3] + "/index.html");
 await page.waitForFunction(() => window.raclette || document.querySelector("#message").textContent !== "Loading…");

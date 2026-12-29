@@ -86,7 +86,10 @@ uniform.
 ## Foreign code
 
 It is all in `sdl.lisp`, `gl.lisp` and `own-loop.lisp`, and kept so simple that nothing can go stale. `foreign.lisp`
-has `define-foreign`, which says how a function in C is called.
+has `define-foreign`, which says how a function in C is called, and calls only what opens and closes the library. A page
+has `web/window.lisp` in the place of `sdl.lisp`, Android has `android/program.lisp` besides, and both have `ecl/` in the
+place of `foreign.lisp`. One line of C is elsewhere: in `src/ui/core.lisp` ECL multiplies two ids in C, where what is too
+much for a word falls away.
 `sdl.lisp` has the window, its events, the clipboard and sound; `gl.lisp` draws, and is where
 the two meet, in `open-desktop`. A shader, as programs see it, is a structure with a source in
 `draw-list.lisp`; only its compiling is here.
@@ -97,7 +100,12 @@ the two meet, in `open-desktop`. A shader, as programs see it, is a structure wi
 - While a window is open, SIGTERM only leaves a note, and the window reads it as a wish to close. SBCL
   would leave whatever is running at once, SDL in the middle of something too, and closing the window could then
   wait for ever. SDL is not left to handle the signal either: its handler lets other signals in on top, and SBCL
-  gives up at such a mixture. So that the note is seen in time, a wait for events is made of quarters of a second.
+  gives up at such a mixture. So that the note is seen in time, a wait for events is made of quarters of a second. When the
+  window closes SBCL's own handler is put back. SBCL does not say which handler a signal has, so a program that had one
+  of its own must set it again.
+- What SDL is asked to make is given back: the gamepad that was opened when it was plugged in is closed when it is pulled
+  out, and the properties that say what kind of text a telephone's keyboard is for are destroyed once SDL has read them.
+- A window that found nothing to play sound on tries again when SDL says that there is something new.
 - No function takes or returns a structure, and none calls back into Lisp. Events are read
   from memory at offsets SDL promises to keep.
 - OpenGL functions come from `SDL_GL_GetProcAddress`, so no OpenGL library is named.
@@ -126,6 +134,11 @@ functions of OpenGL under the same names. There `define-foreign` compiles a call
 - **The page calls Lisp,** once for each frame of the screen, and hands over the events as text, written as
   `apply-event` wants them. `run` makes a function that draws the next frame, and `backend-loop`
   either calls it until the window closes or leaves it to the page.
+- **Each event of a pointer is asked which buttons are down,** since a browser says `pointerdown` only for the first button
+  and `pointerup` only for the last. A finger has the events of a finger, the first one those of the mouse too, and two
+  that move apart turn the wheel, all as SDL has it on a telephone.
+- **A WebGL context that is lost** stops the frames until the browser gives it back. The page then says `(:card-lost)`, and
+  `renew-card` begins anew as on Android.
 - **No library comes along.** `ecl/shims.lisp` has the few functions of CFFI, trivial-garbage,
   bordeaux-threads, ASDF and UIOP that are used, on top of ECL.
 - **`ecl/compile.lisp`** compiles each file with the ECL of this machine, and loads it there too, since later
@@ -148,8 +161,11 @@ see below. `nix/android.nix` makes the APK with Google's tools and without Gradl
 - **The window is a part of the screen**, at `left`, `top` and `bottom` in `desktop`. `place-on-screen` works out which: without the
   bars and the camera, or of the shape that a window that is not resizable has. What is outside is cleared with it.
 - **SDL tells only a watcher that the program loses the screen.** Lisp is not to be called back, so the watcher is in C, and
-  puts the event in the queue. The frame that gets `(:background)` is run but not drawn. After it `backend-events` waits
-  until the program has the screen again.
+  puts the event in the queue. The frame that gets `(:background)` is run but not shown. By then SDL has put the OpenGL
+  context away and Android has destroyed the surface of the window, so `raclette_keep_context` gives the context a surface
+  of one pixel for that frame: canvases are read and drawn on, and what is drawn on the screen goes nowhere. Where there are
+  no such surfaces the frame is not drawn at all. After it `backend-events` puts the context away again, waits until the
+  program has the screen again, and never holds an event back for a frame that may not come.
 - **The graphics card may forget everything** meanwhile. Textures are of a box of garbage, not of a desktop, so with a new box
   in `renew-card` they are all out of date.
 - **Events are held back** if one frame cannot tell them apart: a keyboard on the screen corrects a word with many backspaces

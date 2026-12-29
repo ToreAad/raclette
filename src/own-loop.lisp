@@ -108,7 +108,10 @@ window in memory is the one it always draws on, so copy it to keep it."
 (defun open-software-desktop (title width height &key resizable vsync in-pixels)
   (with-foreign-floats ()
     (start-sdl)
-    (let* ((window (sdl-create-window title width height
+    ;; As large as asked on a screen where a unit is more than a pixel, as OPEN-NATIVE-WINDOW has it.
+    (let* ((scale (if in-pixels 1.0 (sdl-get-display-content-scale (sdl-get-primary-display))))
+           (scale (if (plusp scale) scale 1.0))
+           (window (sdl-create-window title (round (* scale width)) (round (* scale height))
                                       (logior +sdl-window-hidden+ +sdl-window-high-pixel-density+
                                               (if resizable +sdl-window-resizable+ 0))))
            (renderer (if (cffi:null-pointer-p window) window (sdl-create-renderer window (cffi:null-pointer)))))

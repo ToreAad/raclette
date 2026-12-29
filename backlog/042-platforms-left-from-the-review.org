@@ -1,0 +1,43 @@
+#+TITLE: 042 What is left of the review of SDL, the page and Android
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Platforms and shipping
+:DEPENDS: 039
+:CREATED: 2026-12-29
+:END:
+
+* Goal
+What 039 could not put right, or not try, is settled on the machines it needs.
+
+* Scope
+** With a machine that was not there
+- =android/image.lisp:12-22= /suspicion/: what is put right for 32 bits returned without a sign on ARM is put right for
+  Android only. A desktop on arm64 has the same SBCL; =gl-create-shader=, =gl-create-program= and
+  =sdl-get-primary-display= are the ones it could strike. It needs Linux or macOS on ARM to be seen. If it is real, the
+  same lines belong in =src/foreign.lisp= under =#+(and sbcl arm64)=
+- What 039 changed for the desktop and only compiled: a gamepad is closed when it is pulled out, a window that had
+  no sound device finds one that is plugged in later, and the window without OpenGL is as large as asked on a screen at
+  200 % with X11 or Windows
+- =raclette_keep_context= on a telephone: it was tried in the emulator only. A telephone whose configuration has no
+  surfaces in memory behaves as before, and the frame of =(:background)= reads nothing there
+
+** Not solved
+- =src/sdl.lisp=, =quit-sdl=: closing a window puts SBCL's own handler of SIGTERM back, not the one that was there. SBCL
+  2.6.9 does not say which handler a signal has. Either it learns to, or =run= takes the handler to put back
+- In a page, endless recursion ends the tab of Chromium ("Target crashed") instead of signalling a condition. ECL
+  checks its stack against a limit of its own, and the page has 4 MB (=nix/web.nix=, =STACK_SIZE=), with the calls of
+  WebAssembly on another stack that the browser keeps. To try: tell ECL the size (=ECL_OPT_C_STACK_SIZE= in
+  =web/raclette.c=), and see which of the two stacks runs out first
+- =save-screenshot= in the frame of =(:background)= gets nothing on Android. The screen could be drawn on a canvas in
+  that frame instead, if somebody needs the picture
+
+* Acceptance criteria
+- Each point is tried on the machine it needs, and put right or struck out with the reason
+- =just check= passes
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:039-review-sdl-page-android.org][039]], where these were found
+- [[file:../design.md][design.md]], "Foreign code", "In a web page" and "On Android"

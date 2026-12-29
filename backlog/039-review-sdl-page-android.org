@@ -1,6 +1,6 @@
 #+TITLE: 039 What a review found: SDL, the page and Android
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DONE
 :EPIC: Platforms and shipping
 :DEPENDS: 004 026 030 032
 :CREATED: 2026-12-28
@@ -63,3 +63,62 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 * References
 - [[file:../docs/web.md][docs/web.md]], [[file:../docs/android.md][docs/android.md]], [[file:../design.md][design.md]], "Foreign code"
 - [[file:../src/sdl.lisp][src/sdl.lisp]], [[file:../web/raclette.js][web/raclette.js]]
+
+* Results
+Done on 2026-12-29, but for the handler of SIGTERM and the two suspicions that need a machine that is not here: those are
+in [[file:042-platforms-left-from-the-review.org][042]]. The page was run in headless Chromium and the app in Google's emulator, with ECL and with SBCL. What
+was put right in =sdl.lisp= for the desktop was read and compiled, and no more: there is no gamepad, no screen at 200 %
+and no machine without sound to try it on.
+
+** SDL
+- =expect-native-text= destroys its properties when SDL has read them, and =SDL_SetNumberProperty= gets 64 bits.
+  =ecl/foreign.lisp= knows =:int64= for that
+- =close-gamepad= closes, at =:gamepad-removed=, what was opened at =:gamepad-added=
+- A window whose sound is =:none= forgets that when SDL says that there is a new device, and so tries again the next
+  time something is played
+- =open-software-desktop= multiplies by the scale of the display, as =open-native-window= does, but for =:in-pixels=
+- /Not done:/ the handler of SIGTERM. SBCL 2.6.9 has no function that says which handler a signal has, and
+  =enable-interrupt= returns nothing. design.md says so
+
+** In a page
+- =raclette.js= asks every event of a pointer which buttons are down (=pressed=), so a second button is heard of while
+  the first is held, and each is let go when it is. =:mouse-down= has the place, as from SDL
+- A finger has =:finger-down=, =:finger-move= and =:finger-up=; only the first, =isPrimary=, is the mouse as well; and two
+  that move apart or together are the wheel, a notch for 15 %, as =:pinch-update= is from SDL
+- =webglcontextlost= is listened for, and answered so that the browser gives the context back. No frame is run
+  meanwhile; then the page says =(:card-lost)=, and =renew-card= begins anew as on Android
+- =web-safely= and =web-evaluate= handle =serious-condition=, and say what it is if it cannot say so itself. /This does
+  not help against endless recursion,/ as the review thought: the tab of Chromium dies of it before ECL signals
+  anything. docs/web.md says so, and it is in 042
+- =web/check.mjs= has five new checks: two buttons, two fingers, a pinch, a lost context that is drawn on again, and
+  the size of an id. The first four fail with the page as it was: the second button was not heard of, the second finger
+  moved the mouse, the wheel stood still, and the canvas stayed black
+
+** On Android
+- In the frame of =(:background)= a canvas is read and drawn on. What the review proposed, to make the context current
+  again, does not work: by then Android has destroyed the surface of the window, and SDL then makes nothing current and
+  says that it did. So =raclette_keep_context= in =android/raclette.c= gives the context a surface of one pixel for that
+  frame. The watcher, which runs while the context is still there, remembers which it is, so this holds after the
+  graphics card was lost too. =desktop-paused= is =:drawing= in that frame, and =backend-events= puts the context away
+  again before it waits. Where there are no such surfaces the frame is not drawn, as before
+- /Tried in the emulator,/ Android 16 on x86-64, with ECL and with SBCL: a hook around the frame of Paint read the
+  canvas in the frame of =(:background)=, saved it, and drew a red square on it. Before: every pixel read was 0, and the
+  log had "call to OpenGL ES API with no current context". After: the canvas is white as it is, the file has it, and
+  the square is there when the program is seen again. It was not tried on a telephone
+- =save-screenshot= in that frame still gets nothing, since there is no screen. docs/android.md says so
+- An event is no longer held back for the next frame when =(:background)= is among them: that frame came only when the
+  program had the screen again, and =(:background)= could be one of those held back
+- /Found on the way:/ with SBCL on x86-64, =file-length= was 4096 for every file, so =load-image= of anything larger
+  failed. Android's C library has 32 bits for the number of links in what =stat= gives, and the SBCL of Linux expects
+  64 there. =nix/sbcl-android.nix= says so to the runtime. ARM is not affected, which is why a telephone did not show it
+- The table of advances of a font is synchronized with ECL too, which has =:synchronized= as SBCL does
+- =+id-mask+= is right: =ecl/compile.lisp= compiles with the features of the target, and =check.mjs= now asks the page
+
+** The rule about foreign code
+- =find-gl-function= is in =sdl.lisp=, so =foreign.lisp= calls only what opens and closes the library
+- The line of C in =src/ui/core.lisp= stays where the ids are, and AGENTS.md and design.md name it, =foreign.lisp= and
+  =ecl/=
+
+** Checks
+- =just test=: 1063 of 1063; =just lint=: no errors; =just test-gl= and =just test-web= pass; =just check= passes
+

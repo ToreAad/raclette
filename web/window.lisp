@@ -51,6 +51,8 @@ precision highp float; precision highp int;" "How a shader for this OpenGL begin
   (loop for event in (shiftf *web-events* '())
         if (eq (first event) :canvas)   ; the size of the canvas in pixels
           do (setf (desktop-pixel-width desktop) (second event) (desktop-pixel-height desktop) (third event))
+        else if (eq (first event) :card-lost) ; the browser took the graphics card away, and has given it back
+               do (renew-card desktop)
         else if (eq (first event) :clipboard)
                do (setf (desktop-clipboard desktop) (second event))
         else collect event))
@@ -91,11 +93,15 @@ precision highp float; precision highp int;" "How a shader for this OpenGL begin
     (ffi:c-inline (what (length what) text (length text)) (:object :int :object :int) :void
                   "page_set((#0)->string.self, #1, (#2)->string.self, #3)" :one-liner t)))
 
+(defun condition-text (condition)
+  "What CONDITION says, or if it cannot say it, what it is."
+  (or (ignore-errors (princ-to-string condition)) (string (type-of condition))))
+
 (defmacro web-safely (&body body)
   `(handler-case (progn ,@body)
-     (error (condition)
+     (serious-condition (condition)     ; to run out of memory or stack is not an ERROR
        (setf *web-step* nil)
-       (web-say "error" (format nil "~A" condition))
+       (web-say "error" (condition-text condition))
        nil)))
 
 (defun read-web-forms (text)
@@ -126,5 +132,5 @@ precision highp float; precision highp int;" "How a shader for this OpenGL begin
   "Evaluate TEXT and tell the page what came out: for trying things and for tests."
   (web-say "result"
            (handler-case (let ((*package* (find-package "RACLETTE"))) (prin1-to-string (eval (read-from-string text))))
-             (error (condition) (format nil "error: ~A" condition))))
+             (serious-condition (condition) (format nil "error: ~A" (condition-text condition)))))
   t)

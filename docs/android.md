@@ -88,7 +88,9 @@ while the APK is made: what its files do when they are loaded, they do on your c
   count only with `:resizable nil`: the picture then has that shape, is as large as there is room for, and turns the screen
   if it is wide. Otherwise ask `rl:window-width` in each frame, since telephones are turned.
 - **Another program may have the screen at any time**, and Android may then end yours without a word. In that frame
-  `rl:events` has `(:background)`; save what is not to be lost. Until it is seen again it gets no frames and makes no sound.
+  `rl:events` has `(:background)`; save what is not to be lost. Canvases can be read there with `rl:canvas-image`, and
+  drawn on, but the screen is gone already: nothing is shown, and `rl:save-screenshot` gets nothing. Until the program is
+  seen again it gets no frames and makes no sound.
 - **What was drawn on a canvas** may be lost when the program has been in the background. Android keeps it as a rule.
 
 ```lisp

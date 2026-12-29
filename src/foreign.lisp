@@ -82,13 +82,6 @@ WITH-IMAGE works without it."
 (defun find-sdl-function (name)
   (cffi:foreign-symbol-pointer name))
 
-(defun find-gl-function (name)
-  #-android (sdl-gl-get-proc-address name)
-  ;; OpenGL ES has no pixels of 32 bits, so for these two there is ecl/pixels.c.
-  #+android (find-sdl-function (if (member name '("glTexImage2D" "glReadPixels") :test #'string=)
-                                   (concatenate 'string "raclette_" name)
-                                   name)))
-
 (defmacro with-foreign-floats (() &body body)
   "Run BODY, which calls C, with floating point as C has it: overflow and
 division by zero are numbers there, not errors."

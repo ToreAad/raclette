@@ -13,3 +13,4 @@ void raclette_log(const char *text);
 void raclette_show_error(const char *text);
 void raclette_ground_is_light(int light);
 void raclette_watch(void);
+int raclette_keep_context(int keep);

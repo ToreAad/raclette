@@ -13,7 +13,7 @@
   (labels ((c-type (type)
              (ecase type
                (:pointer cffi::*pointer-type*)
-               (:uint32 :uint32-t) (:uint64 :uint64-t) (:int32 :int32-t) (:uint8 :uint8-t)
+               (:uint32 :uint32-t) (:uint64 :uint64-t) (:int64 :int64-t) (:int32 :int32-t) (:uint8 :uint8-t)
                (:string :cstring)
                ((:int :long :float :void) type)))
            (passed (type digit)

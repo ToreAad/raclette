@@ -35,7 +35,6 @@ const cursors = {
   "resize-nesw": "nesw-resize", none: "none",
 };
 
-const buttons = ["left", "middle", "right", "back", "forward"];
 const padButtons = ["south", "east", "west", "north", "left-shoulder", "right-shoulder", null, null, "back", "start",
   "left-stick", "right-stick", "up", "down", "left", "right", "guide"];
 const padAxes = ["left-x", "left-y", "right-x", "right-y"];
@@ -141,22 +140,59 @@ export async function open(create, canvas, main,
   const moved = (event) =>
     tell(":mouse-move", ...[...at(event), event.movementX || 0, event.movementY || 0].map(number), pointer(event));
 
+  // A browser says pointerdown for the first button and pointerup for the last. What happens to the
+  // others between the two comes as a pointermove, so every event is asked which buttons are down.
+  const masks = { left: 1, right: 2, middle: 4, back: 8, forward: 16 };
+  let down = 0;
+  function pressed(event) {
+    for (const [name, mask] of Object.entries(masks)) {
+      if (event.buttons & mask & ~down)
+        tell(":mouse-down", ":" + name, Math.max(1, clicks(event)), pointer(event), ...at(event).map(number));
+      if (down & mask & ~event.buttons) tell(":mouse-up", ":" + name);
+    }
+    down = event.buttons;
+  }
+
+  // The first finger is the mouse too, as with SDL; the others are only fingers. Two that
+  // come nearer or go apart turn the wheel, by as much as a notch of it for 15 %.
+  const fingers = new Map();
+  const apart = () => {
+    const [[ax, ay], [bx, by]] = [...fingers.values()];
+    return Math.max(1, Math.hypot(ax - bx, ay - by));
+  };
+  function finger(event) {
+    const id = event.pointerId, known = fingers.has(id);
+    if (event.type === "pointerup" || event.type === "pointercancel") {
+      if (fingers.delete(id)) tell(":finger-up", id);
+    } else if (known || event.type === "pointerdown") {
+      const before = known && fingers.size === 2 ? apart() : 0;
+      fingers.set(id, at(event));
+      tell(known ? ":finger-move" : ":finger-down", id, ...at(event).map(number));
+      if (before) tell(":wheel", 0, number(Math.log(apart() / before) / Math.log(1.15)));
+    }
+  }
+  function pointed(event) {
+    if (event.pointerType === "touch") finger(event);
+    if (event.pointerType === "touch" && !event.isPrimary) return;
+    moved(event);
+    pressed(event);
+  }
+
   // Anything in the page that is pressed will do, not only the canvas.
   for (const name of ["pointerdown", "keydown"]) listen(window, name, wakeSound, { capture: true });
 
-  listen(canvas, "pointermove", moved);
   listen(canvas, "pointerdown", (event) => {
     canvas.focus();
     canvas.setPointerCapture(event.pointerId);
-    moved(event);
-    if (buttons[event.button]) tell(":mouse-down", ":" + buttons[event.button], Math.max(1, clicks(event)), pointer(event));
     event.preventDefault();
   });
-  for (const name of ["pointerup", "pointercancel"])
-    listen(canvas, name, (event) => {
-      moved(event);
-      tell(":mouse-up", ":" + (buttons[event.button] ?? "left"));
-    });
+  for (const name of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) listen(canvas, name, pointed);
+
+  // The browser may take the graphics card away, and gives it back only to a page that asked to have it
+  // back. Nothing is drawn between the two, and then all that was on the card is made again.
+  let lost = false;
+  listen(canvas, "webglcontextlost", (event) => { lost = true; event.preventDefault(); });
+  listen(canvas, "webglcontextrestored", () => { lost = false; tell(":card-lost"); });
   listen(canvas, "contextmenu", (event) => event.preventDefault());
   listen(canvas, "wheel", (event) => {
     const step = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 100 : 3;
@@ -252,6 +288,7 @@ export async function open(create, canvas, main,
   const times = { frames: 0, total: 0, worst: 0 };
   function frame() {
     if (!running) return;
+    if (lost) return requestAnimationFrame(frame);
     measure(false);
     readPads();
     const before = performance.now();

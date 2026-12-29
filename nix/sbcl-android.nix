@@ -28,6 +28,12 @@ stdenv.mkDerivation {
 
     substituteInPlace src/runtime/x86-64-android-os.h \
       --replace-fail 'unsigned long os_context_fp_control' 'unsigned int os_context_fp_control'
+    ${lib.optionalString (abi == "x86_64") ''
+      # Lisp reads what stat found as the C library of Linux lays it out, where the number of links has 64 bits
+      # on this processor. Android's has 32, and with them the length of every file was that of a block.
+      substituteInPlace src/runtime/wrap.h \
+        --replace-fail 'typedef nlink_t wst_nlink_t;' 'typedef unsigned long wst_nlink_t;'
+    ''}
     # The core is a part of the APK, and android/raclette.c says where it begins.
     substituteInPlace src/runtime/runtime.c \
       --replace-fail 'os_vm_offset_t embedded_core_offset = 0;' \

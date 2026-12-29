@@ -85,7 +85,7 @@ let
         $cc -c ecl/pixels.c -o objects/pixels.o
         $cc -shared -Wl,-soname,libmain.so -Wl,--no-undefined -Wl,--gc-sections -s -o libmain.so \
           objects/raclette.o objects/pixels.o objects/libraclette-lisp.a \
-          -L${ecl-android}/lib -lecl -leclgc -leclatomic -leclgmp -L${sdl3}/lib -lSDL3 -lGLESv3 -llog -landroid -ldl -lm
+          -L${ecl-android}/lib -lecl -leclgc -leclatomic -leclgmp -L${sdl3}/lib -lSDL3 -lGLESv3 -lEGL -llog -landroid -ldl -lm
         runHook postBuild
       '';
       installPhase = "install -D libmain.so $out/libmain.so";
@@ -104,7 +104,7 @@ let
     cp -r ${source}/{android,ecl} .
     ${clang abi} -DRACLETTE_SBCL -shared -Wl,-soname,libmain.so -Wl,--no-undefined -Wl,--no-as-needed -s -o libmain.so \
       android/raclette.c ecl/pixels.c -Wl,--whole-archive ${sbcl-android abi}/lib/libsbcl.a -Wl,--no-whole-archive \
-      -L${sdl abi}/lib -lSDL3 -lGLESv3 -llog -landroid -ldl -lm
+      -L${sdl abi}/lib -lSDL3 -lGLESv3 -lEGL -llog -landroid -ldl -lm
     install -D libmain.so $out/libmain.so
   '';
 

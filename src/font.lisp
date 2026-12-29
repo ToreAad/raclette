@@ -11,7 +11,7 @@
   (typeface nil :type typeface)
   (fallback nil :type (or null font))   ; asked for characters this one lacks
   ;; Text is measured in any thread, so the table can be used by several at once.
-  (advances (make-hash-table #+sbcl :synchronized #+sbcl t) :type hash-table))
+  (advances (make-hash-table #+(or sbcl ecl) :synchronized #+(or sbcl ecl) t) :type hash-table))
 
 (defmethod print-object ((font font) stream)
   (print-unreadable-object (font stream :type t) (write-string (font-name font) stream)))

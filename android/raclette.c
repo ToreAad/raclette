@@ -6,6 +6,7 @@
 #endif
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
+#include <EGL/egl.h>
 #include <jni.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -31,11 +32,18 @@ void raclette_ground_is_light(int light) {
   (*env)->DeleteLocalRef(env, activity);
 }
 
+static EGLDisplay display = EGL_NO_DISPLAY; /* what the program drew with when it last lost the screen */
+static EGLContext context = EGL_NO_CONTEXT;
+
 /* SDL does not queue the events of a program that loses the screen or gets it again: only a
  * watcher hears of them. This one queues them, under numbers of its own. */
 static bool watch(void *data, SDL_Event *event) {
   Uint32 type = event->type == SDL_EVENT_WILL_ENTER_BACKGROUND ? SDL_EVENT_USER + 1
               : event->type == SDL_EVENT_DID_ENTER_FOREGROUND ? SDL_EVENT_USER + 2 : 0;
+  if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+    display = eglGetCurrentDisplay();
+    context = eglGetCurrentContext();
+  }
   if (type) {
     SDL_Event ours;
     SDL_zero(ours);
@@ -46,6 +54,26 @@ static bool watch(void *data, SDL_Event *event) {
 }
 
 void raclette_watch(void) { SDL_AddEventWatch(watch, NULL); }
+
+/* Right after the watcher has heard that the screen is lost, SDL puts the OpenGL context away, and Android
+ * destroys the surface of the window. The frame that then hears of it in Lisp has canvases to read and to draw
+ * on, so with KEEP this gives the context a surface of one pixel, which nobody sees, and without it puts the
+ * context away again, for SDL to find it as it left it. 0 where there are no such surfaces. */
+int raclette_keep_context(int keep) {
+  static EGLSurface surface = EGL_NO_SURFACE;
+  if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT) return 0;
+  if (!keep) return eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  if (surface == EGL_NO_SURFACE) {
+    EGLint id = 0, count = 0;
+    EGLConfig config;
+    if (!eglQueryContext(display, context, EGL_CONFIG_ID, &id)) return 0;
+    const EGLint wanted[] = { EGL_CONFIG_ID, id, EGL_NONE }, size[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
+    if (!eglChooseConfig(display, wanted, &config, 1, &count) || count < 1) return 0;
+    surface = eglCreatePbufferSurface(display, config, size);
+    if (surface == EGL_NO_SURFACE) return 0;
+  }
+  return eglMakeCurrent(display, surface, surface, context);
+}
 
 #ifdef RACLETTE_SBCL
 
