@@ -45,10 +45,10 @@ your own are how a layout is put together.
 | `:grow` | takes what is left, shared evenly with others that grow |
 | `200` | just that |
 | `(:percent 30)` | a share of the box around, without its padding and gaps |
-| `(:fit 100 300)`, `(:grow 100 300)` | the same, but no smaller and no larger |
+| `(:fit 100 300)`, `(:grow 100 300)` | the same, but no smaller and no larger; if the two disagree, the first counts |
 
 If there is too little room, the largest boxes that can shrink do so first. Text shrinks
-to its longest word, and gets more lines. An empty box that grows pushes what follows
+to its longest word, and gets more lines; with `:wrap nil` it keeps the lines it was written with. An empty box that grows pushes what follows
 to the far end:
 
 ```lisp
@@ -106,10 +106,15 @@ is not something one sees. Boxes are known by their place among the others; give
 `:id` to one that comes and goes, or that you want to ask about elsewhere.
 `(box-rectangle id)` says where a box is.
 
+An id is anything that is `equal` to itself in the next frame: a string, a keyword, a list such as
+`(list :row 3 :cell 2)`. Each box of a layout must have its own, or what is remembered of one is of the
+other too; there is a warning the first time two have the same, as two of the buttons above with one label would.
+
 ## Scrolling
 
 `:scroll :y` lets what is inside be larger than the box, and the wheel moves it.
-`scroll-position` is a place.
+`scroll-position` is a place. A finger pulls what is inside along. Where a row that scrolls sideways is in a
+page that scrolls down, the wheel moves the page, and a finger the one that can go the way it goes.
 
 ```lisp
 (defun long-list (items)
@@ -134,8 +139,27 @@ dialog. Its `:point` is put `:at` a point of the box it is in, then moved by `:x
     (lay:text "Are you sure?")))
 ```
 
-`:to` names another box to float from, by its id. A higher `:z` is in front, and takes
-the mouse from what is behind.
+`:to` names another box to float from, by its id, which may float too. A higher `:z` is in front, and takes
+the mouse from what is behind; of two that are as high, the later one is in front.
+
+A floating box is drawn whole, wherever the box it floats from is: a menu may reach out of a list that scrolls.
+A badge should not, and `:clip t` among its options cuts it off where the box it floats from is cut off.
+
+## Several layouts
+
+A frame may have more than one `with-layout`, each in its own part of the window, if all but one are given an
+`:id`. The names of their boxes are still one set, and a floating box of one is in front of the others.
+
+## Beside Clay
+
+For those who know Clay, what is not the same:
+
+- A layout is drawn at its end. There is no list of commands to draw from.
+- A name given twice is warned of once, not in each frame, and so is a box to float from that is not there.
+- `:wrap nil` is Clay's wrapping at newlines. There is no text that ignores them.
+- The wheel and a finger scroll the innermost box that can go their way, not the innermost that scrolls.
+- `:clip t` in `:float` is Clay's `clipTo` the attached parent. As in Clay, it must be asked for.
+- There are no borders between children.
 
 ## Together with raclette.ui
 

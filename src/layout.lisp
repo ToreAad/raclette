@@ -38,6 +38,7 @@
   (gap 0.0 :type single-float)
   (aspect nil)
   (float nil :type list) (z 0 :type fixnum)
+  (anchor nil)                          ; the box that it floats from, once that is found
   (background nil) (radius 0) (border nil) (image nil) (tint rl:+white+) (draw nil)
   ;; Only for text:
   (string nil) (lines nil) (font nil) (font-size 0) (color 0) (wrap t)
@@ -46,16 +47,37 @@
 
 (defstruct (memory (:copier nil))
   "What is remembered of a box until the next frame."
-  (x 0.0) (y 0.0) (width 0.0) (height 0.0) (clip nil) (z 0)
+  (x 0.0) (y 0.0) (width 0.0) (height 0.0) (clip nil) (layer 0)
   (scroll-x 0.0 :type single-float) (scroll-y 0.0 :type single-float) (goal-y nil)
   (limit-x 0.0 :type single-float) (limit-y 0.0 :type single-float)
-  (frame 0))
+  (frame 0)                             ; the frame it was last drawn in
+  (seen 0)                              ; the frame it last scrolled in, drawn or not
+  (layout 0)                            ; the layout that last had a box of its name
+  (told nil))                           ; true once a warning has been given about it
+
+(defstruct (layers (:copier nil))
+  "The floating boxes of a frame lie in layers, counted through all its layouts, and the rest in layer 0. The
+mouse is over the highest only."
+  (frame -1 :type fixnum)               ; the frame that COUNT and OVER are of
+  (count 0 :type fixnum)                ; how many layers it has so far
+  (over 0 :type fixnum)                 ; the highest of them that the mouse is over
+  (top 0 :type fixnum))                 ; what that was in the frame before, which is what boxes ask about
 
 (defvar *memories* (make-hash-table) "The memories of the boxes of a window, by their ids.")
-(defvar *top* 0 "The highest floating box under the mouse was this high in the last frame.")
+(defvar *layers* (make-layers) "The layers of the floating boxes of a window.")
 (keep-by-window '*memories* 'make-hash-table)
-(keep-by-window '*top* (constantly 0))
+(keep-by-window '*layers* 'make-layers)
 
+(defun layers ()
+  "The layers of this frame. Those of the last frame are put away the first time this is asked in a new one."
+  (let ((layers *layers*) (frame (rl:frame-count)))
+    (unless (= frame (layers-frame layers))
+      (setf (layers-top layers) (if (= frame (1+ (layers-frame layers))) (layers-over layers) 0)
+            (layers-frame layers) frame (layers-count layers) 0 (layers-over layers) 0))
+    layers))
+
+(defvar *layouts* 0 "How many layouts have been made.")
+(defvar *layout* 0 "The number of the layout that is being made, by which a name that is used twice in it is found.")
 (defvar *item* nil "The box that is open.")
 (defvar *floating* '() "The floating boxes of this layout.")
 
@@ -71,8 +93,9 @@
            (setf (axis-kind axis) :fixed (axis-low axis) (f32 kind) (axis-high axis) (f32 kind)))
           ((eq kind :percent)
            (setf (axis-kind axis) :percent (axis-share axis) (/ (f32 a) 100.0)))
-          ((member kind '(:fit :grow))
-           (setf (axis-kind axis) kind (axis-low axis) (f32 (or a 0)) (axis-high axis) (f32 (or b 1e9))))
+          ((member kind '(:fit :grow))  ; the lower limit counts if they are the wrong way round
+           (setf (axis-kind axis) kind (axis-low axis) (f32 (or a 0))
+                 (axis-high axis) (max (axis-low axis) (f32 (or b 1e9)))))
           (t (error "~S is not a size for a box: give a number, :FIT, :GROW, (:FIT low high), (:GROW low high) ~
                      or (:PERCENT n)."
                     size)))))
@@ -86,21 +109,50 @@
 ;;; A box is known again in the next frame by its id: that of the name a
 ;;; program gave it, or else of where it is among the boxes around it.
 
-(defun mix (a b) (logand most-positive-fixnum (+ (* 31 a) b)))
+(defun mix (a b)
+  "A number of A and B, such that those of numbers near them are far from it: child 32 of one box is not child 1
+of the next. After the last step of SplitMix64."
+  (declare (type (and unsigned-byte fixnum) a b))
+  (let* ((word #xFFFFFFFFFFFFFFFF)
+         (h (logand word (* (logxor a (logand word (* b #x9E3779B97F4A7C15))) #xBF58476D1CE4E5B9))))
+    (logand most-positive-fixnum (logxor h (ash h -31)))))
+
+(defun name-hash (name)
+  "A number for NAME, the same for names that are EQUAL. SXHASH is not asked about a list or a vector: it may
+leave out all but the beginning of the one, and looks at nothing in the other."
+  (typecase name
+    (cons (loop with hash = 11
+                for rest = name then (cdr rest)
+                while (consp rest) do (setf hash (mix hash (name-hash (car rest))))
+                finally (return (if rest (mix hash (name-hash rest)) hash))))
+    ((and vector (not string)) (reduce #'mix name :key #'name-hash :initial-value 13))
+    (t (sxhash name))))
 
 (defun named-id (name)
   "The id of the box that a program calls NAME."
-  (mix 7 (sxhash name)))
+  (mix 7 (name-hash name)))
+
+(defun tell (memory control &rest arguments)
+  "Warn, the first time that there is something to say about the box of MEMORY."
+  (unless (memory-told memory)
+    (setf (memory-told memory) t)
+    (apply #'warn control arguments)))
 
 (defun open-box (name)
   "Begin a box inside *ITEM*."
-  (let* ((parent *item*) (n (incf (item-count parent))))
-    (make-item :parent parent :id (if name (named-id name) (mix (item-id parent) n)) :z (item-z parent))))
+  (let* ((parent *item*) (n (incf (item-count parent)))
+         (item (make-item :parent parent :id (if name (named-id name) (mix (item-id parent) n)) :z (item-z parent))))
+    (when name
+      (let ((memory (memory-of item)))
+        (when (= (memory-layout memory) *layout*)
+          (tell memory "Two boxes of one layout have the :ID ~S, so what is remembered of the one, such as where it ~
+                        is and how far it has scrolled, is of the other too." name))
+        (setf (memory-layout memory) *layout*)))
+    item))
 
-(defun configure (item &key id (direction :row) (width :fit) (height :fit) (padding 0) (gap 0)
+(defun configure (item &key (direction :row) (width :fit) (height :fit) (padding 0) (gap 0)
                          (align-x :left) (align-y :top) background (radius 0) border image (tint rl:+white+)
                          draw scroll float aspect)
-  (declare (ignore id))
   (let ((across (item-across item)) (down (item-down item)))
     (set-size across width)
     (set-size down height)
@@ -110,7 +162,8 @@
           (axis-align across) (ecase align-x (:left :start) (:center :center) (:right :end))
           (axis-align down) (ecase align-y (:top :start) (:center :center) (:bottom :end))
           (item-background item) background (item-radius item) radius (item-border item) border
-          (item-image item) image (item-tint item) tint (item-draw item) draw (item-aspect item) aspect
+          (item-image item) image (item-tint item) tint (item-draw item) draw
+          (item-aspect item) (and aspect (plusp aspect) aspect)
           (item-float item) float)
     (ecase scroll
       ((nil)) (:x (setf (axis-scroll across) t)) (:y (setf (axis-scroll down) t))
@@ -218,6 +271,13 @@ none larger than it may be."
                    (setf (axis-size a) (max (axis-least a) (min (axis-size a) room))))))))
       (dolist (child children) (settle child direction)))))
 
+(defun whole-lines (string)
+  "The lines that STRING has without being wrapped: a list of strings."
+  (loop for start = 0 then (1+ end)
+        for end = (position #\Newline string :start start)
+        collect (subseq string start end)
+        while end))
+
 (defun break-lines (item)
   "Break the text inside ITEM into lines, and let heights follow, inside out."
   (cond ((item-string item)
@@ -225,7 +285,7 @@ none larger than it may be."
            (setf (item-lines item)
                  (if (item-wrap item)
                      (rl:wrap-text (item-string item) width :size (item-font-size item) :font (item-font item))
-                     (list (item-string item)))
+                     (whole-lines (item-string item)))
                  (axis-size (item-down item)) (* (item-line-height item) (length (item-lines item)))
                  (axis-least (item-down item)) (axis-size (item-down item)))))
         (t (mapc #'break-lines (item-children item))
@@ -250,6 +310,8 @@ none larger than it may be."
                         (t (reduce #'max children :key (lambda (c) (axis-size (axis-of c direction)))))))
          (scroll (if (axis-scroll axis)
                      (let ((memory (memory-of item)) (limit (max 0.0 (- content inner))))
+                       ;; A box that is out of view is not drawn, but how far it has scrolled is still wanted.
+                       (setf (memory-seen memory) (rl:frame-count))
                        (if (eq direction :across)
                            (setf (memory-limit-x memory) limit
                                  (memory-scroll-x memory) (min limit (memory-scroll-x memory)))
@@ -269,37 +331,74 @@ none larger than it may be."
 
 (defun point-share (point) (ecase point ((:left :top) 0.0) (:center 0.5) ((:right :bottom) 1.0)))
 
-(defun place-floating (item root)
-  "Lay out the floating box ITEM beside the box it belongs to."
-  (destructuring-bind (&key (x 0) (y 0) (at '(:left :top)) (point '(:left :top)) to z) (item-float item)
-    (declare (ignore z))
-    (let ((box (cond ((eq to :root) root) (to (or (find-item (named-id to) root) root)) (t (item-parent item)))))
-      (loop for direction in '(:across :down)
-            for axis = (axis-of item direction) for around = (axis-of box direction)
-            do (when (eq (axis-kind axis) :grow) (setf (axis-size axis) (limit axis (axis-size around))))
-               (when (eq (axis-kind axis) :percent) (setf (axis-size axis) (* (axis-share axis) (axis-size around)))))
-      (settle item :across)
-      (break-lines item)
-      (when (eq (axis-kind (item-down item)) :grow)
-        (setf (axis-size (item-down item)) (limit (item-down item) (axis-size (item-down box)))))
-      (settle item :down)
-      (loop for direction in '(:across :down) for offset in (list x y) for of-box in at for of-item in point
-            for axis = (axis-of item direction) for around = (axis-of box direction)
-            do (place item direction (fround (+ (axis-place around) (* (point-share of-box) (axis-size around))
-                                                (- (* (point-share of-item) (axis-size axis))) (f32 offset))))))))
-
 (defun find-item (id item)
   (if (= id (item-id item)) item (some (lambda (child) (find-item id child)) (item-children item))))
 
+(defun floating-around (item)
+  "The floating box that ITEM is in, which may be itself, or nil."
+  (loop for box = item then (item-parent box)
+        while box
+        when (item-float box) return box))
+
+(defun anchor (item to root floating)
+  "The box that the floating box ITEM is to float from, which the name TO may say."
+  (cond ((eq to :root) root)
+        ((null to) (item-parent item))
+        ((let ((id (named-id to)))
+           (or (find-item id root) (some (lambda (other) (find-item id other)) floating))))
+        (t (tell (memory-of item) "A box is to float from the box ~S, and there is none: it floats from all of the layout."
+                 to)
+           root)))
+
+(defun place-floating (item root floating)
+  "Lay out the floating box ITEM beside the box it floats from. If that one floats too, it comes first."
+  (unless (item-anchor item)
+    (destructuring-bind (&key (x 0) (y 0) (at '(:left :top)) (point '(:left :top)) to &allow-other-keys) (item-float item)
+      (let* ((box (setf (item-anchor item) (anchor item to root floating))) (holder (floating-around box)))
+        (when holder (place-floating holder root floating))
+        (flet ((take-size (direction)   ; what follows from the box around, which is not known before
+                 (let ((axis (axis-of item direction)) (around (axis-size (axis-of box direction))))
+                   (case (axis-kind axis)
+                     (:grow (setf (axis-size axis) (limit axis around)))
+                     (:percent (setf (axis-size axis) (* (axis-share axis) around)))))))
+          (take-size :across)
+          (settle item :across)
+          (break-lines item)            ; which gives it the height of what is in it
+          (take-size :down)
+          (settle item :down))
+        (loop for direction in '(:across :down) for offset in (list x y) for of-box in at for of-item in point
+              for axis = (axis-of item direction) for around = (axis-of box direction)
+              do (place item direction (fround (+ (axis-place around) (* (point-share of-box) (axis-size around))
+                                                  (- (* (point-share of-item) (axis-size axis))) (f32 offset)))))))))
+
+(defun cut-by (box)
+  "The boxes that cut off what of BOX is outside them, since they scroll: the innermost first."
+  (let ((around (if (item-float box) (and (getf (item-float box) :clip) (item-anchor box)) (item-parent box))))
+    (cond ((null around) '())
+          ((item-float box) (cut-by around)) ; what cuts the box it floats from, but not that box
+          ((or (axis-scroll (item-across around)) (axis-scroll (item-down around))) (cons around (cut-by around)))
+          (t (cut-by around)))))
+
+(defun draw-floating (item layer)
+  "Draw the floating box ITEM, which is in LAYER, whole, or if it asks for it, as much as is seen of the box it
+floats from."
+  (labels ((draw (boxes)
+             (if boxes
+                 (let ((across (item-across (first boxes))) (down (item-down (first boxes))))
+                   (rl:with-clip ((axis-place across) (axis-place down) (axis-size across) (axis-size down))
+                     (draw (rest boxes))))
+                 (draw-item item (current-clip) layer))))
+    (draw (cut-by item))))
+
 ;;; Drawing.
 
-(defun draw-item (item clip)
+(defun draw-item (item clip layer)
   (let* ((across (item-across item)) (down (item-down item)) (x (axis-place across)) (y (axis-place down))
          (width (axis-size across)) (height (axis-size down)) (radius (item-radius item)))
     (unless (item-string item)
       (let ((memory (memory-of item)))
         (setf (memory-x memory) x (memory-y memory) y (memory-width memory) width (memory-height memory) height
-              (memory-clip memory) clip (memory-z memory) (item-z item) (memory-frame memory) (rl:frame-count))))
+              (memory-clip memory) clip (memory-layer memory) layer (memory-frame memory) (rl:frame-count))))
     ;; What is out of view is not drawn, but what floats from it may be.
     (when (or (null clip)
               (destructuring-bind (x0 y0 x1 y1) clip
@@ -315,7 +414,7 @@ none larger than it may be."
                                  top (item-color item) :size (item-font-size item) :font (item-font item)))))
       (flet ((children ()
                (dolist (child (item-children item))
-                 (draw-item child (current-clip)))))
+                 (draw-item child (current-clip) layer))))
         (cond ((or (axis-scroll across) (axis-scroll down))
                (rl:with-clip (x y width height) (children))
                (draw-scrollbar item))
@@ -352,7 +451,7 @@ none larger than it may be."
 floats in between. It works in the options of the box too:
 (box (:background (if (hovered-p) light dark)) ...)."
   (let ((memory (gethash (if id (named-id id) (item-id *item*)) *memories*)))
-    (and memory (>= (memory-z memory) *top*) (over-p memory))))
+    (and memory (>= (memory-layer memory) (layers-top (layers))) (over-p memory))))
 
 (defun clicked-p (&optional id (button :left))
   "True in the frame in which BUTTON goes down over the box: see HOVERED-P. For a finger it is when it is lifted
@@ -372,7 +471,7 @@ again, unless it scrolled."
   (let ((memory (gethash (named-id id) *memories*))) (if memory (memory-scroll-y memory) 0.0)))
 (defun (setf scroll-position) (value id)
   (let* ((id (named-id id)) (memory (or (gethash id *memories*) (setf (gethash id *memories*) (make-memory)))))
-    (setf (memory-goal-y memory) nil (memory-scroll-y memory) (f32 (max 0 value)))))
+    (setf (memory-goal-y memory) nil (memory-seen memory) (rl:frame-count) (memory-scroll-y memory) (f32 (max 0 value)))))
 
 (defun approach-goal (memory)
   "Move the box of MEMORY some of the way to where the wheel sent it."
@@ -380,50 +479,57 @@ again, unless it scrolled."
     (setf (memory-scroll-y memory) (glide (memory-scroll-y memory) goal))
     (when (= (memory-scroll-y memory) goal) (setf (memory-goal-y memory) nil))))
 
-(defun scrolled-memory (items)
-  "The memory of the innermost box under the mouse that can scroll, or nil."
-  (let ((best nil))
+(defun scrolling-under (items)
+  "The memories of the innermost boxes under the mouse that can scroll sideways, and that can scroll down, and
+true if the box that a finger pulls is among ITEMS: as values. The boxes that are on their way are moved."
+  (let ((across nil) (down nil) (pulled nil) (top (layers-top (layers))))
     (labels ((visit (item)
                (when (or (axis-scroll (item-across item)) (axis-scroll (item-down item)))
                  (let ((memory (memory-of item)))
                    (when (memory-goal-y memory) (approach-goal memory))
-                   (when (and (over-p memory) (>= (memory-z memory) *top*)
-                              (or (plusp (memory-limit-y memory)) (plusp (memory-limit-x memory))))
-                     (setf best memory))))
+                   (when (eq memory *pulled*) (setf pulled t))
+                   (when (and (over-p memory) (>= (memory-layer memory) top))
+                     (when (plusp (memory-limit-x memory)) (setf across memory))
+                     (when (plusp (memory-limit-y memory)) (setf down memory)))))
                (mapc #'visit (item-children item))))
       (mapc #'visit items))
-    best))
+    (values across down pulled)))
 
-(defun pull-box (memory)
-  "Let a finger scroll the box of MEMORY, which it is over, and then that box until it is lifted and all is still."
-  (multiple-value-bind (dx dy down begun) (finger-pan)
-    (cond (begun (setf *pulled* memory))
-          ((or (rl:mouse-pressed-p) (and (not down) (= 0 dx dy))) (setf *pulled* nil)))
+(defun pull-box (across down mine)
+  "Let a finger scroll the box under it that can go its way, ACROSS or DOWN, and then that box until it is lifted
+and all is still. MINE is true if the box that it pulls now is of this layout: there may be others in the frame."
+  (multiple-value-bind (dx dy held begun) (finger-pan)
+    (cond (begun
+           (let ((memory (if (eq begun :x) (or across down) (or down across))))
+             (when (or memory mine) (setf *pulled* memory mine (and memory t)))))
+          ((or (rl:mouse-pressed-p) (and (not held) (= 0 dx dy))) (setf *pulled* nil)))
     (let ((memory *pulled*))
-      (when memory
+      (when (and memory mine)
         (setf (memory-goal-y memory) nil
               (memory-scroll-y memory) (rl:clamp (- (memory-scroll-y memory) dy) 0.0 (memory-limit-y memory))
               (memory-scroll-x memory) (rl:clamp (- (memory-scroll-x memory) dx) 0.0 (memory-limit-x memory)))))))
 
 (defun scroll-boxes (items)
-  "Let the wheel scroll, and move the boxes that are on their way."
-  (let ((memory (scrolled-memory items)))
-    (pull-box memory)
+  "Let the wheel and a finger scroll, and move the boxes that are on their way."
+  (multiple-value-bind (across down mine) (scrolling-under items)
+    (pull-box across down mine)
     (multiple-value-bind (up right) (rl:mouse-wheel)
-      (when (and memory (not (= 0 up right)))
-        (cond ((plusp (memory-limit-y memory))
-               (setf (memory-goal-y memory)
-                     (rl:clamp (- (or (memory-goal-y memory) (memory-scroll-y memory)) (* +wheel-step+ up))
-                               0.0 (memory-limit-y memory))))
-              (t (decf right up)))      ; a wheel that only turns one way scrolls sideways too
-        (setf (memory-scroll-x memory)
-              (rl:clamp (+ (memory-scroll-x memory) (* +wheel-step+ right)) 0.0 (memory-limit-x memory)))
+      (when (and (or across down) (not (= 0 up right)))
+        (if down
+            (setf (memory-goal-y down)
+                  (rl:clamp (- (or (memory-goal-y down) (memory-scroll-y down)) (* +wheel-step+ up))
+                            0.0 (memory-limit-y down)))
+            (decf right up))            ; a wheel that only turns one way scrolls sideways, if nothing can go down
+        (when across
+          (setf (memory-scroll-x across)
+                (rl:clamp (+ (memory-scroll-x across) (* +wheel-step+ right)) 0.0 (memory-limit-x across))))
         (rl:request-frame 2)))))
 
 ;;; What programs write.
 
 (defun call-with-layout (function &key (x 0) (y 0) (width (rl:window-width)) (height (rl:window-height)) id)
-  (let* ((root (make-item :id (named-id (or id :root)) :along :down)) (*floating* '()) (*item* root))
+  (let* ((root (make-item :id (named-id (or id :root)) :along :down)) (*floating* '()) (*item* root)
+         (*layout* (incf *layouts*)) (layers (layers)))
     (set-size (item-across root) width)
     (set-size (item-down root) height)
     (funcall function)
@@ -434,18 +540,20 @@ again, unless it scrolled."
     (settle root :down)
     (place root :across (f32 x))
     (place root :down (f32 y))
-    ;; A box that floats from a floating box comes after it.
-    (let ((floating (stable-sort *floating* #'< :key #'item-z)))
-      (dolist (item floating) (place-floating item root))
+    ;; A box that floats from a floating box comes after it, and of two that are as high, the one made last.
+    (let ((floating (stable-sort (reverse *floating*) #'< :key #'item-z)))
+      (dolist (item floating) (place-floating item root floating))
       (scroll-boxes (cons root floating))
-      (draw-item root (current-clip))
-      (dolist (item floating) (draw-item item nil))
-      (setf *top* (reduce #'max (remove-if-not #'over-p floating :key #'memory-of) :key #'item-z :initial-value 0)))
+      (draw-item root (current-clip) 0)
+      (dolist (item floating)
+        (let ((layer (incf (layers-count layers))))
+          (draw-floating item layer)
+          (when (over-p (memory-of item)) (setf (layers-over layers) layer)))))
     ;; Forget boxes that have been gone for a while.
     (when (zerop (mod (rl:frame-count) 600))
       (let ((frame (rl:frame-count)))
         (maphash (lambda (id memory)
-                   (when (< (memory-frame memory) (- frame 600)) (remhash id *memories*)))
+                   (when (< (max (memory-frame memory) (memory-seen memory)) (- frame 600)) (remhash id *memories*)))
                  *memories*)))
     (values (axis-size (item-across root)) (axis-size (item-down root)))))
 
@@ -467,8 +575,8 @@ same frame apart."
 DIRECTION   :ROW puts what is inside side by side, :COLUMN below each other
 WIDTH and HEIGHT
             a number; :FIT, as large as what is inside; :GROW, a share of what is
-            left; (:FIT low high) and (:GROW low high), the same with limits; or
-            (:PERCENT n) of the box around
+            left; (:FIT low high) and (:GROW low high), the same with limits, of
+            which LOW counts if it is the higher; or (:PERCENT n) of the box around
 PADDING     room inside the edge: a number, (x y) or (left top right bottom)
 GAP         room between the things inside
 ALIGN-X     :LEFT, :CENTER or :RIGHT, for what is inside
@@ -480,14 +588,17 @@ IMAGE       an image to fill the box, tinted by TINT; ASPECT, width over height,
 DRAW        a function of x, y, width and height that draws in the box
 SCROLL      :Y, :X or T: what is inside may be larger, and the wheel moves it
 FLOAT       takes the box out of the row and puts it over the others: a list
-            (:x dx :y dy :at (x-point y-point) :point (x-point y-point) :to id :z n).
-            Its POINT is put AT that point of the box around it, or of the box TO
+            (:x dx :y dy :at (x-point y-point) :point (x-point y-point) :to id :z n :clip t).
+            Its POINT is put AT that point of the box around it, or of the box TO.
+            Of two that overlap, the one with the higher Z is in front, or else the
+            later. With CLIP, what cuts off the box it floats from cuts it off too
 ID          a name, for HOVERED-P and the like, and so that a box that scrolls is
-            known again when boxes before it come and go"
+            known again when boxes before it come and go. No two boxes of a layout
+            may have the same"
   (declare (ignore direction width height padding gap align-x align-y background radius border image tint draw
                    scroll float aspect))
   `(let ((*item* (open-box ,id)))
-     (configure *item* ,@options)
+     (configure *item* ,@(loop for (key value) on options by #'cddr unless (eq key :id) collect key and collect value))
      ,@body
      (close-box *item*)
      nil))

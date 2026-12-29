@@ -1,6 +1,6 @@
 #+TITLE: 038 What a review found: the layout
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DONE
 :EPIC: Layout
 :DEPENDS: 009
 :CREATED: 2026-12-28
@@ -59,3 +59,42 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 
 * References
 - [[file:../src/layout.lisp][src/layout.lisp]], [[file:../docs/layout.md][docs/layout.md]], =reference/clay/clay.h=
+
+* Results
+Done on 2026-12-29: all fourteen. Thirteen new tests in the suite =boxes=, 38 checks; each fails with the code as it was.
+
+** Ids
+- =mix= is the last step of SplitMix64, so the numbers of boxes beside each other are far apart
+- =name-hash= goes through a list to its end, and through a vector, which =sxhash= does not look into at all; names
+  that are =equal= still have one id
+- A name that two boxes of one layout have is warned of, once (=tell=). Each layout has a number, and what is remembered
+  of a name says which layout last had it. The same name in two layouts of a frame is not found, since a frame that is
+  drawn again after an error would look the same
+- =box= gives =configure= its options without =:id=
+
+** Floats
+- =place-floating= takes the size that follows from the box around in both directions, the height after the lines are
+  broken
+- Floating boxes are in the order they were made before they are sorted by =:z=, so the later is in front. Each is a
+  /layer/ of its own, counted through the layouts of a frame (=layers=), and the mouse is over the highest only; this
+  is also what makes a float in the first of two layouts hide what is under it
+- =:to= finds a box among the floating ones too, and a floating box is placed after the one it floats from, whichever was
+  made first or is higher. A name that no box has is warned of once
+- =:clip t= in =:float= cuts a floating box by what cuts the box it floats from (=cut-by=), which is Clay's =clipTo=. As in
+  Clay it must be asked for: a menu is to reach out of a list. The badge of =examples/page.lisp= asks for it
+
+** Text and sizes
+- Text that is not wrapped has the lines it was written with (=whole-lines=)
+- The lower limit of a size counts if it is the higher of the two, as in Clay
+- =:aspect= of 0 or less is none
+
+** Scrolling
+- A box that scrolls is marked when it is laid out (=seen=), and forgotten 600 frames after it was last drawn or laid out
+- Of several layouts in a frame, only the one that has the box that a finger pulls moves it, and one with nothing under
+  the finger leaves the others' alone
+- The wheel scrolls the innermost box that can go down, and sideways the innermost that can go sideways; a finger the
+  innermost that can go the way it goes most. A row that scrolls sideways with nothing around it that goes down is still
+  moved by a wheel that only turns one way. /This differs from Clay,/ where the innermost box that scrolls takes all
+
+=docs/layout.md= has the ids, =:clip=, a section on several layouts in a frame and one on what is not as in Clay;
+=design.md= has how boxes are numbered, remembered and layered. =just pictures=: =page.png= is as it was.

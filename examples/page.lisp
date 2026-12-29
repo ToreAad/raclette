@@ -42,7 +42,7 @@
 
 (defun badge (text)
   "A little sign that floats over the corner of the box it is in."
-  (lay:box (:float '(:x 8 :y -8 :at (:right :top) :point (:right :top)) :padding '(9 3) :radius 10 :background *cheese*)
+  (lay:box (:float '(:x 8 :y -8 :at (:right :top) :point (:right :top) :clip t) :padding '(9 3) :radius 10 :background *cheese*)
     (lay:text text :size 12 :color *ink*)))
 
 (defun card (index title body chosen)

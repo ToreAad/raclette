@@ -46,7 +46,7 @@ works, and =AGENTS.md= how to work on it.
 | Item | Status | Title |
 |------+--------+-------|
 | [[file:009-clay-layout.org][009]] | DONE | Layout after Clay |
-| [[file:038-review-layout.org][038]] | TODO | What a review found: the layout |
+| [[file:038-review-layout.org][038]] | DONE | What a review found: the layout |
 
 * Documentation and examples
 | Item | Status | Title |

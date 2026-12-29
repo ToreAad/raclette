@@ -294,6 +294,20 @@ table for what single widgets remember.
 differs in that it draws at once, instead of giving back a list of commands, and in that boxes
 know their parents by a dynamic variable instead of a global stack.
 
+- **A box is known by a number,** made of its name, or of the number of the box around it and its place there.
+  The two are mixed as a hash would, so that boxes beside each other have numbers far apart. A name is hashed
+  here and not by `sxhash`, which may leave out the end of a list.
+- **What is remembered of a box** is where it was drawn, for the mouse, and how far it has scrolled. It is
+  forgotten 600 frames after the box was last drawn or laid out; a box that scrolls is laid out also when it is
+  out of view.
+- **Floating boxes lie in layers,** one each, in the order they are drawn: by `:z`, then by when they were
+  made. The layers are counted through all the layouts of a frame, and the mouse is over the highest one only,
+  which is found in one frame and used in the next.
+- **A floating box is placed after the box it floats from,** whichever was made first.
+- **What a layout cannot make sense of it warns of once,** since it would be said again in every frame: a name
+  that two boxes have, a box to float from that is not there.
+- **A finger pulls one box,** which belongs to one layout, and only that layout moves it.
+
 ## Formats
 
 PNG and WAV are read and written, and TrueType is read, by code here, because the formats

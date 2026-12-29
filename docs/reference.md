@@ -2868,8 +2868,8 @@ A box, with the boxes and TEXT in BODY inside it. All OPTIONS may be left out.
 DIRECTION   :ROW puts what is inside side by side, :COLUMN below each other
 WIDTH and HEIGHT
             a number; :FIT, as large as what is inside; :GROW, a share of what is
-            left; (:FIT low high) and (:GROW low high), the same with limits; or
-            (:PERCENT n) of the box around
+            left; (:FIT low high) and (:GROW low high), the same with limits, of
+            which LOW counts if it is the higher; or (:PERCENT n) of the box around
 PADDING     room inside the edge: a number, (x y) or (left top right bottom)
 GAP         room between the things inside
 ALIGN-X     :LEFT, :CENTER or :RIGHT, for what is inside
@@ -2881,10 +2881,13 @@ IMAGE       an image to fill the box, tinted by TINT; ASPECT, width over height,
 DRAW        a function of x, y, width and height that draws in the box
 SCROLL      :Y, :X or T: what is inside may be larger, and the wheel moves it
 FLOAT       takes the box out of the row and puts it over the others: a list
-            (:x dx :y dy :at (x-point y-point) :point (x-point y-point) :to id :z n).
-            Its POINT is put AT that point of the box around it, or of the box TO
+            (:x dx :y dy :at (x-point y-point) :point (x-point y-point) :to id :z n :clip t).
+            Its POINT is put AT that point of the box around it, or of the box TO.
+            Of two that overlap, the one with the higher Z is in front, or else the
+            later. With CLIP, what cuts off the box it floats from cuts it off too
 ID          a name, for HOVERED-P and the like, and so that a box that scrolls is
-            known again when boxes before it come and go
+            known again when boxes before it come and go. No two boxes of a layout
+            may have the same
 ```
 
 ```lisp
