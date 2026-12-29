@@ -514,7 +514,8 @@ style by `ink`.
 ```
 
 If it must remember something from frame to frame, use `(remembered (make-id label))`,
-which is a place. To draw something large, such as a graph or a level, do the same with a
+which is a place. It is kept for as long as the program runs; but what is remembered inside `with-id` of an object, or
+under an `:id` that is one, is forgotten when it has not been shown for ten minutes or so, since the object may be gone. To draw something large, such as a graph or a level, do the same with a
 large `invisible-button` and `rl:with-clip` around the drawing.
 
 ## When something is odd

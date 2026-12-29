@@ -41,6 +41,7 @@ works, and =AGENTS.md= how to work on it.
 | [[file:015-richer-plots.org][015]] | DONE | Plots with axes, zoom and several lines |
 | [[file:017-text-input-methods.org][017]] | TODO | Input methods for Chinese, Japanese and Korean |
 | [[file:037-review-user-interface.org][037]] | DONE | What a review found: the user interface |
+| [[file:043-forget-what-widgets-remember.org][043]] | DONE | Forget what widgets remember of objects that are gone |
 
 * Layout
 | Item | Status | Title |

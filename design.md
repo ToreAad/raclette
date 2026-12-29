@@ -293,6 +293,10 @@ table for what single widgets remember.
   are known by a name that can be written. Those may be asked for again, by the program or from a file of the
   layout, and keep their places; a window behind a tab keeps how far its areas have scrolled. What was drawn
   in them is let go of. A pane that is known by an object would keep that object alive, so it is forgotten.
+- **What a widget remembers is forgotten only under an object.** It is kept by its id, a number that does not say
+  what it came of. So an id that an object went into, or that is inside one, is below zero, and what is remembered
+  under such an id goes when nothing has asked for it in 36000 frames: not sooner, since a tree that was collapsed for
+  a minute must find its nodes as they were. Under names that can be written it is kept, as where a window is.
   What single widgets remember has no time on it, and is kept.
 - **For how long the mouse has been over a widget** is counted for the hot one, by its id, and for one that
   cannot be hot, such as text or a disabled button, by its place.

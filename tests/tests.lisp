@@ -1047,6 +1047,59 @@ layout remember belongs to the window, so that is where to ask for it."
         (ui:with-ui () (ui:window ("w" :x 10 :y 10 :width 300 :height 250) (ui:inspect-object circle :label "circle" :open t)))
       (finishes (frames () ())))))
 
+(test the-id-of-an-object-is-told-from-one-that-is-written
+  (let ((object (make-hash-table)) (other (make-hash-table)))
+    (is (minusp (ui:make-id object)))
+    (is (typep (ui:make-id object) 'fixnum))
+    (is (= (ui:make-id object) (ui:make-id object)))
+    (is (/= (ui:make-id object) (ui:make-id other)))
+    (is (minusp (ui:make-id "inside" (ui:make-id object))))
+    (is (/= (ui:make-id "inside" (ui:make-id object)) (ui:make-id "inside" (ui:make-id other))))
+    (is (minusp (ui:make-id (list :row object))))
+    (is (minusp (ui:with-id (object) (ui:with-id ("row") (ui:make-id 7)))))
+    (dolist (written (list "a" 7 -7 :a 'a #\a 1.5 (list :row 1 "b") (expt 2 40)))
+      (is (not (minusp (ui:make-id written))) "~S" written))))
+
+(test what-is-remembered-of-an-object-goes-and-of-a-name-stays
+  (let ((object (make-hash-table)) (shown t) (open '()) (places '()))
+    (flet ((later (frames)                ; the user interface, FRAMES later and then at its next round of forgetting
+             (let ((ui raclette.ui::*ui*))
+               (setf (raclette.ui::ui-frame ui) (1- (* 600 (ceiling (+ (raclette.ui::ui-frame ui) frames) 600)))))))
+      (with-frames (300 200)
+          (ui:with-ui ()
+            (ui:window ("w" :x 0 :y 0 :width 300 :height 200)
+              (setf open '())
+              (when shown
+                (ui:tree-node ("name") (push :name open))
+                (where (getf places :name))
+                (ui:with-id (object) (ui:tree-node ("object") (push :object open)))
+                (where (getf places :object)))))
+        (frames () ())
+        ;; The second node moves down when the first opens.
+        (click-at 14 (second (getf places :name)))
+        (frames () ())
+        (click-at 14 (second (getf places :object)))
+        (frames () ())
+        (is (equal '(:object :name) open))
+        (is (= 2 (in-frame (hash-table-count (raclette.ui::ui-memory raclette.ui::*ui*)))))
+        ;; Out of sight for a while, as in a tree that is collapsed, they are as they were.
+        (setf shown nil)
+        (frames () ())
+        (in-frame (later 3000))
+        (frames () ())
+        (setf shown t)
+        (frames () ())
+        (is (equal '(:object :name) open))
+        ;; For much longer, what the object had is gone, and it begins anew.
+        (setf shown nil)
+        (frames () ())
+        (in-frame (later 40000))
+        (frames () ())
+        (is (= 1 (in-frame (hash-table-count (raclette.ui::ui-memory raclette.ui::*ui*)))))
+        (setf shown t)
+        (frames () ())
+        (is (equal '(:name) open))))))
+
 (test the-parts-of-a-window-are-not-the-widgets-in-it
   (let ((pressed '()) (places '()))
     (with-frames (600 500)

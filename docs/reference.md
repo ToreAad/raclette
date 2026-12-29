@@ -2781,7 +2781,9 @@ If WHEN is true, draw the widgets in BODY faint and let them do nothing.
 ```
 
 ```text
-What was remembered under ID. Setf-able.
+What was remembered under ID, or DEFAULT. Setf-able. It is kept for as long as the program runs, unless ID was
+made of an object or inside one, as in WITH-ID: then it is forgotten when nothing has asked for it in ten minutes
+of frames, since the object may be gone.
 ```
 
 ```lisp
@@ -2790,7 +2792,7 @@ What was remembered under ID. Setf-able.
 
 ```text
 The id for THING inside ID. Strings, symbols, numbers and lists are the same
-when they are EQUAL; any other object is the same only as itself.
+when they are EQUAL; any other object is the same only as itself, and its id, and those inside it, are below zero.
 ```
 
 ```lisp

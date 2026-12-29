@@ -141,6 +141,11 @@ check("a second button is heard of while the first is down",
 
 const error = await evaluate("(car 1)");
 check("an error is a condition, not a crash", error.startsWith("error:"), error);
+const marked = await evaluate(`(let* ((id (raclette.ui::make-id (make-hash-table))) (inside (raclette.ui::make-id "a" id)))
+  (list (typep id 'fixnum) (minusp id) (typep inside 'fixnum) (minusp inside) (/= id inside)
+        (= inside (- (logand inside raclette.ui::+id-mask+) raclette.ui::+id-mask+ 1))))`);
+check("the id of an object is below zero, and so are those inside it", marked === "(T T T T T T)", marked);
+
 // Either of the two stacks may run out first: see "A page has two stacks" in design.md.
 const depth = "(list (si::bds-top) (si::frs-top) (si::ihs-top))";
 const shallow = await evaluate(depth);

@@ -133,7 +133,7 @@ as they were.
 - =style= turns a double float or a ratio into a single float
 
 ** Not done
-- =ui-memory= is not pruned. What a widget remembers has no time on it, and to forget by time would close the nodes of
+- =ui-memory= is not pruned: done later, as [[file:043-forget-what-widgets-remember.org][043]]. What a widget remembers has no time on it, and to forget by time would close the nodes of
   a tree that has been collapsed for a while. It is a fixnum and a small value for each widget that has ever remembered
   something; a program that shows a great many objects for a long time will see it grow
 - An area with a written name inside a window that is forgotten goes one round of 600 frames after its window

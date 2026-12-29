@@ -1,0 +1,53 @@
+#+TITLE: 043 Forget what widgets remember of objects that are gone
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: User interface
+:DEPENDS: 037
+:CREATED: 2026-12-29
+:END:
+
+* Goal
+What widgets remember does not grow for as long as a program shows new objects.
+
+* Scope
+- =src/ui/core.lisp=, =remembered=: =ui-memory= has an entry for each id that anything was ever remembered under: the
+  open nodes of trees, the tabs chosen, the widths of columns, the views of plots, a colour being picked, where a
+  selection began. 037 gave panes a time and left this, since what is remembered has none, and an id is a number that
+  does not say what it came of
+- Under an id made of an object, as inside =with-id= of one or with it as =:id=, the entry can never be asked for again
+  once the object is gone, and some of the values hold objects of the program, as the anchor of a selection does
+- Under a name that can be written the entry may be asked for again at any time, and is kept, as a window is
+- To forget soon would close the nodes of a tree that has been collapsed for a while, which is why 037 did not: so
+  not soon
+
+* Acceptance criteria
+- What is remembered under an object that is no longer shown goes, in a test, and what is under a written name stays
+- A tree under an object that is collapsed and opened again shortly after is as it was
+- =just check= passes
+
+* Results
+Done on 2026-12-29. Two new tests, 22 checks, and one check in a page.
+
+- An id that an object went into is below zero, and so is every id made inside it: =of-object= and =mix-id= in
+  =src/ui/core.lisp=. No bit of the id was given up for it, in a page either, where an id is as large as a fixnum. The
+  line of C that mixes ids for ECL does the same, which =web/check.mjs= tries in a page; the app for Android was built
+  with it and not run
+- =remembered= keeps the frame in which it was last asked for or set beside each value. =forget-memory=, called with
+  =forget-panes= every 600 frames, lets go of what is under an id below zero and was not asked for in 36000 frames, ten
+  minutes at 60 a second. Under a written name nothing is forgotten
+- It goes by time and not by whether the object is gone, since an id does not say which object it came of. So the
+  nodes of a tree under an object that stays collapsed for more than those ten minutes are closed when it is opened
+  again; and what is remembered of an object that is gone stays for those ten minutes
+- =what-is-remembered-of-an-object-goes-and-of-a-name-stays=: two nodes of a tree are opened, one under a name and one
+  under an object. Out of sight for 3000 frames, both are open when they come back; after 40000, the one of the name is
+  open and the other begins anew, and one of the two entries is left. Before, two of its five checks fail
+- =the-id-of-an-object-is-told-from-one-that-is-written=: before, four of 17 fail
+- =docs/ui.md= and the docstring of =remembered= say it, and =design.md= says why
+- =just test=: 1361 of 1361; =just lint=: no errors; =just test-web= and =just check= pass
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:037-review-user-interface.org][037]], "Not done"
+- [[file:../design.md][design.md]], "The user interface"

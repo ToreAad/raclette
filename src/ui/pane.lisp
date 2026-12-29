@@ -613,7 +613,9 @@ and tooltips."
           (ui-work-x ui) 0.0 (ui-work-y ui) 0.0
           (ui-work-width ui) (f32 (rl:window-width)) (ui-work-height ui) (f32 (rl:window-height)))
     ;; Panes that are gone make room.
-    (when (zerop (mod (ui-frame ui) 600)) (forget-panes ui))
+    (when (zerop (mod (ui-frame ui) 600))
+      (forget-panes ui)
+      (forget-memory ui))
     (setf (ui-order ui) (delete-if (lambda (pane) (< (pane-frame pane) (- (ui-frame ui) 2))) (ui-order ui))
           (ui-popups ui) (let ((lost (position-if (lambda (popup) (< (popup-frame popup) (- (ui-frame ui) 2))) (ui-popups ui))))
                            (subseq (ui-popups ui) 0 lost)))

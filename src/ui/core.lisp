@@ -87,7 +87,7 @@ a popup or a tooltip."
   (popups '() :type list)               ; the open popups, each opened from the one before it
   (popups-before '() :type list)        ; those open at the end of the last frame
   (closed '() :type list)               ; the ids of popups that the last click closed
-  (memory (make-hash-table) :type hash-table) ; what widgets remember, by id
+  (memory (make-hash-table) :type hash-table) ; what widgets remember, by id, each with the frame it was last asked for
   (item-id nil) (item-hovered nil) (item-clicked nil) (item-changed nil) (item-entered nil)
   (item-x 0.0) (item-y 0.0) (item-width 0.0) (item-height 0.0)
   (hover-time 0.0 :type single-float)   ; how long the mouse has been over the same widget
@@ -127,21 +127,28 @@ own; the window on the desktop has this one.")
 (defconstant +id-mask+ #+emscripten #x1FFFFFFF #-emscripten #xFFFFFFFF
   "The bits of an id: 32, or as many as a fixnum has in a web page, where a word is 32 bits.")
 
-(declaim (inline mix-id))
+;; An id that has an object in it, or above it, is below zero: the object may go, and then what is known
+;; by the id can never be asked for again. See FORGET-MEMORY.
+(declaim (inline of-object mix-id))
+(defun of-object (id)
+  (declare (type fixnum id))
+  (logior id (lognot +id-mask+)))
+
 (defun mix-id (id number)
   (declare (type fixnum id number))
-  (logand +id-mask+ (* 16777619 (logxor (logand id +id-mask+) (logand number +id-mask+)))))
+  (let ((mixed (logand +id-mask+ (* 16777619 (logxor (logand id +id-mask+) (logand number +id-mask+))))))
+    (if (minusp id) (of-object mixed) mixed)))
 
 ;; The product is too large for a fixnum in a web page, but C lets go of what is too much.
 #+ecl
 (define-compiler-macro mix-id (id number)
   `(ffi:c-inline (,id ,number +id-mask+) (:fixnum :fixnum :fixnum) :fixnum
-                 "(cl_fixnum)(((uint64_t)16777619 * (((uint64_t)#0 ^ (uint64_t)#1) & #2)) & #2)"
+                 "(cl_fixnum)((((uint64_t)16777619 * (((uint64_t)#0 ^ (uint64_t)#1) & #2)) & #2) | (#0 < 0 ? ~#2 : 0))"
                  :one-liner t :side-effects nil))
 
 (defun make-id (thing &optional (id *id*))
   "The id for THING inside ID. Strings, symbols, numbers and lists are the same
-when they are EQUAL; any other object is the same only as itself."
+when they are EQUAL; any other object is the same only as itself, and its id, and those inside it, are below zero."
   (declare (type fixnum id))
   (etypecase thing
     (string (let ((id (mix-id id 1)))
@@ -156,7 +163,7 @@ when they are EQUAL; any other object is the same only as itself."
               (mix-id (mix-id (mix-id id 3) (sxhash thing)) (if package (sxhash (package-name package)) 1))))
     ((or number character) (mix-id (mix-id id 3) (sxhash thing)))
     (cons (list-id thing id))
-    (t (mix-id (mix-id id 5) (object-number thing)))))
+    (t (of-object (mix-id (mix-id id 5) (object-number thing))))))
 
 (defun list-id (list id)
   "The id for LIST inside ID. Past a thousand conses, what is left is known only as itself, so that
@@ -167,7 +174,7 @@ a list may go in circles."
     (labels ((walk (thing id)
                (declare (type fixnum id))
                (cond ((atom thing) (make-id thing id))
-                     ((minusp (decf left)) (mix-id (mix-id id 5) (object-number thing)))
+                     ((minusp (decf left)) (of-object (mix-id (mix-id id 5) (object-number thing))))
                      (t (walk (cdr thing) (walk (car thing) (mix-id id 4)))))))
       (walk list id))))
 
@@ -177,11 +184,29 @@ any object: in a list of things, use each thing itself."
   `(let ((*id* (make-id ,thing))) ,@body))
 
 (defun remembered (id &optional default)
-  "What was remembered under ID. Setf-able."
-  (gethash id (ui-memory *ui*) default))
+  "What was remembered under ID, or DEFAULT. Setf-able. It is kept for as long as the program runs, unless ID was
+made of an object or inside one, as in WITH-ID: then it is forgotten when nothing has asked for it in ten minutes
+of frames, since the object may be gone."
+  (let* ((ui *ui*) (cell (gethash id (ui-memory ui))))
+    (cond (cell (setf (car cell) (ui-frame ui))
+                (cdr cell))
+          (t default))))
 (defun (setf remembered) (value id &optional default)
   (declare (ignore default))
-  (setf (gethash id (ui-memory *ui*)) value))
+  (let* ((ui *ui*) (cell (gethash id (ui-memory ui))))
+    (if cell
+        (setf (car cell) (ui-frame ui) (cdr cell) value)
+        (setf (gethash id (ui-memory ui)) (cons (ui-frame ui) value)))
+    value))
+
+(defun forget-memory (ui)
+  "Forget what was remembered under the id of an object, or of something inside one, and not asked for in 36000
+frames. An id does not say which object it came of, so it is not known whether that is gone; but a tree that was
+collapsed for a while is not to find its nodes closed, so this waits much longer than FORGET-PANES."
+  (let ((frame (ui-frame ui)) (memory (ui-memory ui)))
+    (loop for id being the hash-keys of memory using (hash-value cell)
+          when (and (minusp id) (< (car cell) (- frame 36000)))
+            do (remhash id memory))))
 
 ;;; Places. A widget that changes a value is a macro that takes the place the
 ;;; value is in, as SETF does.
