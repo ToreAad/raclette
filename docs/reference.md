@@ -764,8 +764,9 @@ Draw a cubic Bezier curve from X1, Y1 to X2, Y2 with two control points.
 Draw a rectangle with its top left corner at X, Y.
 RADIUS rounds the corners: a number, or a list of four, clockwise from the top
 left. OUTLINE, a thickness, draws a line just inside the edge instead of
-filling. ROTATION turns the rectangle clockwise, in degrees, around ORIGIN, a
-point (x y) in the rectangle, which is then what is placed at X, Y.
+filling; one half as thick as the rectangle, or more, is all of it. ROTATION turns
+the rectangle clockwise, in degrees, around ORIGIN, a point (x y) in the rectangle,
+which is then what is placed at X, Y. A WIDTH or HEIGHT below zero goes left or up.
 ```
 
 ```lisp
@@ -897,7 +898,8 @@ matrix acts before the outer one.
 ```
 
 ```text
-Draw BODY only inside the rectangle, and inside any WITH-CLIP around this one.
+Draw BODY only inside the rectangle, and inside any WITH-CLIP around this one. Under a rotation it
+is the upright rectangle around the one given.
 ```
 
 ```lisp
@@ -906,7 +908,8 @@ Draw BODY only inside the rectangle, and inside any WITH-CLIP around this one.
 
 ```text
 Draw BODY mixed with what is there by MODE: :ALPHA (over it, the usual way),
-:ADD (as light), :MULTIPLY (as a filter) or :REPLACE.
+:ADD (as light), :MULTIPLY (as a filter, which lets through all where it is clear) or :REPLACE,
+which puts what is drawn there instead, also where that is clear.
 ```
 
 ```lisp
@@ -988,7 +991,7 @@ The GLSL of the shader. When it is set, the shader is compiled anew before it is
 ```text
 Colour what BODY draws by SHADER. UNIFORMS are names and values, as in
 (with-shader (glow :strength 0.5 :center '(10 20)) ...): numbers, lists of two to
-four numbers, vec3s and matrices. Offscreen windows draw as if without it.
+four numbers, vec3s and matrices; they last as long as BODY. Offscreen windows draw as if without it.
 ```
 
 ```lisp
@@ -1424,7 +1427,7 @@ The perspective projection with a vertical field of view of DEGREES.
 ```
 
 ```text
-The view from EYE towards TARGET, with UP upwards.
+The view from EYE towards TARGET, with UP upwards. Straight along UP, it is as if one had bowed down, or back.
 ```
 
 ```lisp
@@ -1501,7 +1504,7 @@ How many degrees the camera sees from top to bottom, or units if it is orthograp
 
 ```text
 Move CAMERA around its target: TURN degrees to the side, TILT degrees up,
-and ZOOM times as far away. Returns CAMERA.
+and ZOOM times as far away, but never all the way to it. Returns CAMERA.
 ```
 
 ```lisp
@@ -1560,7 +1563,7 @@ Draw a box around the point CENTER. If OUTLINE, draw only its edges.
 ```
 
 ```text
-Draw a ball around the point CENTER, made of RINGS by SLICES squares.
+Draw a ball around the point CENTER, made of RINGS by SLICES squares: at least 2 by 3.
 ```
 
 ```lisp
@@ -1568,7 +1571,7 @@ Draw a ball around the point CENTER, made of RINGS by SLICES squares.
 ```
 
 ```text
-Draw a cylinder, or with a TOP-RADIUS of 0 a cone, that stands on the point BASE.
+Draw a cylinder, or with a TOP-RADIUS of 0 a cone, that stands on the point BASE. It has SLICES sides, at least 3.
 ```
 
 ```lisp
@@ -1628,7 +1631,7 @@ its direction, two vec3s, as values. Give it the mouse to find what is pointed a
 ```
 
 ```text
-How far along the ray it meets the ball, or nil.
+How far along the ray it meets the ball, in lengths of DIRECTION, or nil.
 ```
 
 ```lisp
@@ -1636,7 +1639,7 @@ How far along the ray it meets the ball, or nil.
 ```
 
 ```text
-How far along the ray it meets the box, or nil.
+How far along the ray it meets the box, in lengths of DIRECTION, or nil.
 ```
 
 ### Sound

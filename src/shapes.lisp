@@ -83,6 +83,9 @@ control points X1, Y1 and X2, Y2."
   "Add a rectangle to the path. RADIUS rounds its corners: a number, or a list
 of four, for the top left, top right, bottom right and bottom left."
   (with-f32 (x y width height)
+    ;; A size below zero goes the other way from X, Y, and the corners are the same four.
+    (when (minusp width) (setf x (+ x width) width (- width)))
+    (when (minusp height) (setf y (+ y height) height (- height)))
     (if (eql radius 0)
         (progn (path-to x y) (path-to (+ x width) y)
                (path-to (+ x width) (+ y height)) (path-to x (+ y height)))
@@ -209,25 +212,66 @@ found by cutting off one corner after another that has nothing else in it."
                (setf a (aref next a))))
     triangles))
 
+(defun drawn-p (color)
+  "True if drawing in COLOR changes anything: a clear colour does only where it replaces what is there."
+  (or (plusp (alpha color)) (eq :replace (state-blend (draw-list-state *draw-list*)))))
+
+(defun path-reach (path n x y dx dy)
+  "How far the N points of PATH reach from the line through X, Y along DX, DY, times the length of DX, DY."
+  (declare (type f32-vector path) (type index n) (type single-float x y dx dy))
+  (loop for k of-type index below n
+        for px = (aref path (* 2 k)) for py = (aref path (1+ (* 2 k)))
+        maximize (abs (- (* dx (- py y)) (* dy (- px x))))))
+
+(defun path-width (path n)
+  "How wide the shape of the N points of PATH is where it is narrowest, if it has no dents: the least
+that it reaches from the line through one of its sides."
+  (declare (type f32-vector path) (type index n))
+  (let ((width 1e30))
+    (dotimes (i n width)
+      (let* ((j (if (= (1+ i) n) 0 (1+ i)))
+             (x (aref path (* 2 i))) (y (aref path (1+ (* 2 i))))
+             (dx (- (aref path (* 2 j)) x)) (dy (- (aref path (1+ (* 2 j))) y))
+             (length (sqrt (the (single-float 0.0) (+ (* dx dx) (* dy dy))))))
+        (when (plusp length)
+          (setf width (min width (/ (path-reach path n x y dx dy) length))))))))
+
+(defun thin-width (path n fringe)
+  "FRINGE, the width of a pixel, or how wide the shape of the N points of PATH is if that is less. Such a
+shape is drawn fainter, and its points are moved in by half of its width only, or they would pass each other."
+  (declare (type f32-vector path) (type index n) (type single-float fringe))
+  (let ((sum 0.0) (around 0.0))
+    (declare (type single-float sum around))
+    (dotimes (i n)
+      (let* ((j (if (= (1+ i) n) 0 (1+ i)))
+             (x0 (aref path (* 2 i))) (y0 (aref path (1+ (* 2 i)))) (x1 (aref path (* 2 j))) (y1 (aref path (1+ (* 2 j)))))
+        (incf sum (- (* x0 y1) (* x1 y0)))
+        (incf around (sqrt (the (single-float 0.0) (+ (expt (- x1 x0) 2) (expt (- y1 y0) 2)))))))
+    ;; Its area by half of what is around it is never more than its width, and costs less to find.
+    (if (>= (abs sum) (* fringe around))
+        fringe
+        (min fringe (path-width path n)))))
+
 (defun fill-path (color)
   "Fill the path with COLOR and start a new one. The path may have dents, but must not
 cross itself."
   (let* ((list *draw-list*) (path (draw-list-path list)) (n (closed-count path (draw-list-path-count list)))
-         (white +white-spot+))
-    (declare (type color color) (type f32-vector path) (type index n))
-    (when (and (>= n 3) (plusp (alpha color)))
+         (white +white-spot+) (fringe (fringe)) (width (if (>= n 3) (thin-width path n fringe) fringe))
+         (color (if (< width fringe) (fade color (/ width fringe)) color)))
+    (declare (type color color) (type f32-vector path) (type index n) (type single-float fringe width))
+    (when (and (>= n 3) (drawn-p color))
       (use-atlas)
       (multiple-value-bind (clockwise fan) (path-shape path n)
         (let* ((normals (path-normals list n t)) (clear (logandc2 color 255))
                (triangles (if fan nil (cut-ears path n clockwise)))
-               (half (* (if clockwise 0.5 -0.5) (fringe))))
-          (declare (type f32-vector normals) (type single-float half) (type (or null u32-vector) triangles))
+               (half (* (if clockwise 0.5 -0.5) width)) (beyond (- (if clockwise fringe (- fringe)) half)))
+          (declare (type f32-vector normals) (type single-float half beyond) (type (or null u32-vector) triangles))
           (with-geometry ((* 2 n) (+ (* 3 (- n 2)) (* 6 n)))
             (dotimes (i n)
               (multiple-value-bind (dx dy) (joint normals (if (zerop i) (1- n) (1- i)) i)
-                (let ((x (aref path (* 2 i))) (y (aref path (1+ (* 2 i)))) (dx (* half dx)) (dy (* half dy)))
-                  (vertex (- x dx) (- y dy) 0.0 white white color)
-                  (vertex (+ x dx) (+ y dy) 0.0 white white clear))))
+                (let ((x (aref path (* 2 i))) (y (aref path (1+ (* 2 i)))))
+                  (vertex (- x (* half dx)) (- y (* half dy)) 0.0 white white color)
+                  (vertex (+ x (* beyond dx)) (+ y (* beyond dy)) 0.0 white white clear))))
             (if triangles
                 (loop for i across triangles do (corner (* 2 i)))
                 (loop for i of-type index from 2 below n
@@ -298,7 +342,8 @@ goes back to where it began. Corners are pointed, but very sharp ones are blunt.
            (inner (* 0.5 (max 0.0 (- thickness fringe)))) (outer (+ inner fringe)))
       (declare (type color color) (type f32-vector path) (type index n) (type single-float inner outer fringe))
       (when closed (setf n (closed-count path n)))
-      (when (and (>= n 2) (plusp (alpha color)))
+      (when (< n 3) (setf closed nil))  ; there and back again is the same line twice
+      (when (and (>= n 2) (drawn-p color))
         (use-atlas)
         (let ((normals (path-normals list n closed)) (sharp 0))
           (declare (type f32-vector normals) (type fixnum sharp))
@@ -339,13 +384,14 @@ here at every point, which makes it many times quicker."
          (top (+ y inset radius)) (bottom (- (+ y height) inset radius))
          ;; Points come in twos, one in COLOR and one that is clear, INNER and OUTER from
          ;; the edge, and a line has two more on its other side.
-         (inner (if outline (* 0.5 (max 0.0 (- line fringe))) (* -0.5 fringe))) (outer (+ inner fringe))
-         (color (if (and outline (< line fringe)) (fade color (/ line fringe)) color)) (clear (logandc2 color 255))
+         (thin (if outline line (min width height))) ; and a shape thinner than a pixel has its points in its middle
+         (inner (if outline (* 0.5 (max 0.0 (- line fringe))) (* -0.5 (min fringe thin)))) (outer (+ inner fringe))
+         (color (if (< thin fringe) (fade color (/ thin fringe)) color)) (clear (logandc2 color 255))
          (steps (arc-steps radius 90.0)) (n (* 4 (1+ steps))) (each (if outline 4 2)) (white +white-spot+)
          (step (/ (* 0.5 +pi+) steps)) (turn-x (cos step)) (turn-y (sin step)))
-    (declare (type single-float line inset fringe radius left right top bottom inner outer step turn-x turn-y)
+    (declare (type single-float line inset fringe radius left right top bottom inner outer step turn-x turn-y thin)
              (type color color clear) (type (integer 1 100000) steps) (type (integer 8 1000000) n))
-    (when (plusp (alpha color))
+    (when (drawn-p color)
       (use-atlas)
       (with-geometry ((* each n) (if outline (* 18 n) (+ (* 3 (- n 2)) (* 6 n))))
         (dotimes (corner 4)
@@ -445,11 +491,16 @@ it goes back to the first point."
   "Draw a rectangle with its top left corner at X, Y.
 RADIUS rounds the corners: a number, or a list of four, clockwise from the top
 left. OUTLINE, a thickness, draws a line just inside the edge instead of
-filling. ROTATION turns the rectangle clockwise, in degrees, around ORIGIN, a
-point (x y) in the rectangle, which is then what is placed at X, Y."
+filling; one half as thick as the rectangle, or more, is all of it. ROTATION turns
+the rectangle clockwise, in degrees, around ORIGIN, a point (x y) in the rectangle,
+which is then what is placed at X, Y. A WIDTH or HEIGHT below zero goes left or up."
   (rectangle-around
    (lambda (x y width height)
      (with-f32 (x y width height)
+       (when (minusp width) (setf x (+ x width) width (- width)))
+       (when (minusp height) (setf y (+ y height) height (- height)))
+       ;; A line just inside the edge that is half as thick as the rectangle is all of it.
+       (when (and outline (>= (* 2 outline) (min width height))) (setf outline nil))
        (cond ((rounded-p width height radius outline)
               (draw-rounded x y width height (f32 radius) color outline))
              (outline
@@ -487,7 +538,7 @@ point (x y) in the rectangle, which is then what is placed at X, Y."
 clockwise from the direction of the x axis. OUTLINE, a thickness, draws a line
 just inside the edge instead: a ring, or an arc."
   (with-f32 (x y radius start end)
-    (let ((whole (>= (- end start) 360.0)))
+    (let ((whole (>= (- end start) 360.0)) (outline (and outline (< outline radius) outline)))
       (path-begin)
       (cond ((and whole (rounded-p (* 2 radius) (* 2 radius) radius outline))
              (draw-rounded (- x radius) (- y radius) (* 2 radius) (* 2 radius) radius color outline))
@@ -505,7 +556,8 @@ just inside the edge instead: a ring, or an arc."
 (defun draw-ellipse (x y radius-x radius-y color &key outline)
   "Draw an ellipse around X, Y. OUTLINE is as for DRAW-CIRCLE."
   (with-f32 (x y radius-x radius-y)
-    (let* ((inset (if outline (/ (f32 outline) 2) 0.0))
+    (let* ((outline (and outline (< outline (min radius-x radius-y)) outline))
+           (inset (if outline (/ (f32 outline) 2) 0.0))
            (rx (- radius-x inset)) (ry (- radius-y inset)) (steps (arc-steps (max rx ry) 360.0)))
       (path-begin)
       (dotimes (i steps)
@@ -537,6 +589,7 @@ WIDTH and HEIGHT are the size to draw it at; if only one is given, the shape is
 kept. SOURCE, a list (x y width height), picks a part of the image, for sheets
 of sprites; a negative width or height there mirrors it. ROTATION and ORIGIN
 are as for DRAW-RECTANGLE. The colours are multiplied by TINT."
+  (when (zerop (length (image-pixels image))) (return-from draw-image nil)) ; nothing of nothing
   (destructuring-bind (sx sy sw sh) (or source (list 0 0 (image-width image) (image-height image)))
     (let* ((natural-width (abs sw)) (natural-height (abs sh))
            (width (cond (width) (height (/ (* natural-width height) (max 1 natural-height))) (t natural-width)))

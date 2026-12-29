@@ -1,0 +1,41 @@
+#+TITLE: 041 What is left of the review of drawing
+:PROPERTIES:
+:STATUS: TODO
+:EPIC: Drawing
+:DEPENDS: 034
+:CREATED: 2026-12-29
+:END:
+
+* Goal
+The three defects of 034 that were not put right there are, and the first of them is decided.
+
+* Scope
+** A canvas that is cleared to nothing, with OpenGL
+- =src/gl.lisp=, =set-blend=, against =src/image.lisp=, =blend=: on a canvas cleared to =+blank+=, OpenGL blends the colour
+  into the clear ground and darkens it (=BF7F7F= for half-clear red, then drawn on white), and the software does not
+  (=FF7F7F=). So every smooth edge on such a canvas has a dark rim with OpenGL.
+- A graphics card cannot divide by the alpha it has made, which is what =blend= does. What it can do is keep the colours
+  of a canvas multiplied by their alpha. Then: =clear= multiplies its colour; =:replace= on a canvas does too, with the
+  uniform that =:multiply= has now; a canvas that is drawn as an image is sampled and divided again, which means that
+  =texture= in the shader of a user must be ours; and the pixels of a canvas are divided when they are read back and
+  multiplied when they are sent. /This needs a decision,/ since it changes what the shader of a user sees of a canvas, and
+  the other way, to have the software darken as OpenGL does, would be wrong in both.
+
+** Lines
+- =src/shapes.lisp=, =stroke-lines= and =blunt-corner=: a see-through stroke is laid twice on the inside of a corner sharper
+  than about 53 degrees, since each line ends straight across there and the two ends lie on each other.
+- =src/shapes.lisp=, =fill-path=: the bridge to a hole in a filled path leaves a hairline at 75 %, since both sides of it get
+  a rim (the path of =tests/tests.lisp=, =a-path-with-a-hole=). The two sides of a bridge are the same two points in turn,
+  the other way round, so they can be known and left without rims.
+
+* Acceptance criteria
+- A scene in =tests/gl.lisp= with a canvas cleared to =+blank+= is the same both ways
+- A see-through line with a sharp corner has one layer everywhere, and a path with a hole no hairline, in tests
+- =just check= passes
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:034-review-drawing.org][034]], where these were found
+- [[file:../design.md][design.md]], "The draw list" and "Two renderers"

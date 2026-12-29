@@ -46,7 +46,10 @@ and put the old one back in an `unwind-protect`, so states nest and survive erro
 do not change once made, so `eq` tells whether a new command is needed.
 
 - **Edges are smooth because of geometry.** Each outline gets a rim, one pixel wide, that
-  fades to nothing. This looks the same on every graphics card and in software.
+  fades to nothing. This looks the same on every graphics card and in software. A shape narrower
+  than a pixel is as much fainter as it is narrower, and its rims meet in its middle.
+- **A clip is upright,** since it is what a graphics card cuts by. Of a rectangle that is turned, it is the
+  upright one around it.
 - **A path is filled from its first point** if triangles from there cover it, as they do when it
   has no dents. If not, corners that have nothing else in them are cut off one after another.
 - **Rounded rectangles and circles are not paths,** though a path would do. They are most of
@@ -71,6 +74,14 @@ Most triangles come in pairs that make an upright rectangle: letters, plain rect
 renderer knows these and copies or fills them row by row, which gives the same pixels as the triangles would.
 A test compares the two ways. Of any other triangle it works out, for each row, where the pixels inside begin and
 end, and fills one of a single colour from the one to the other.
+
+What is in space is cut where the camera stops seeing, near and far, as the graphics card does it. A line is
+cut to the picture before it is walked along, and a triangle that reaches more than a million pixels away,
+where places are no longer counted exactly, is cut to the picture too.
+
+`:multiply` is `target * (source * alpha + 1 - alpha)`, so that a clear source of any colour changes nothing.
+The graphics card cannot multiply a colour by its own alpha when it blends, so the shader does it, told by a
+uniform.
 
 ## Foreign code
 
@@ -180,7 +191,10 @@ has its pixels and a version number. Its texture remembers which version it hold
 window it belongs to; if either is wrong when the image is drawn, it is uploaded.
 
 A finalizer on the image puts the texture in a box, which the window's thread empties
-between frames, since only that thread may call OpenGL. When the window closes, all textures
+between frames, since only that thread may call OpenGL. The program of a shader goes the same way. A texture
+remembers the filter it was given too, which may change with no change to the pixels. The uniforms
+that `with-shader` gives last as long as it does: the program remembers what each was before, and gives it
+that again when a later `with-shader` does not name it. When the window closes, all textures
 go with it, and what was drawn on canvases is first read back into their pixels. This is why
 nothing in the interface is called `unload`.
 

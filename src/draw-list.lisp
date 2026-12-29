@@ -211,13 +211,14 @@ count from the first vertex added here. BODY must add as many as it said."
 
 (defmacro with-blend ((mode) &body body)
   "Draw BODY mixed with what is there by MODE: :ALPHA (over it, the usual way),
-:ADD (as light), :MULTIPLY (as a filter) or :REPLACE."
+:ADD (as light), :MULTIPLY (as a filter, which lets through all where it is clear) or :REPLACE,
+which puts what is drawn there instead, also where that is clear."
   `(with-state (:blend ,mode) ,@body))
 
 (defmacro with-shader ((shader &rest uniforms) &body body)
   "Colour what BODY draws by SHADER. UNIFORMS are names and values, as in
 (with-shader (glow :strength 0.5 :center '(10 20)) ...): numbers, lists of two to
-four numbers, vec3s and matrices. Offscreen windows draw as if without it."
+four numbers, vec3s and matrices; they last as long as BODY. Offscreen windows draw as if without it."
   `(with-state (:shader ,shader :uniforms (list ,@uniforms)) ,@body))
 
 (defun current-clip ()
@@ -235,15 +236,18 @@ everywhere."
                  (list x0 y0 (max x0 (min ax1 bx1)) (max y0 (min ay1 by1)))))))))
 
 (defun clip-to (x y width height)
-  "The present clip of *DRAW-LIST*, narrowed to the rectangle given."
+  "The present clip of *DRAW-LIST*, narrowed to the rectangle given. A clip is upright: of a rectangle
+that is turned, it is the upright one around it."
   (with-f32 (x y width height)
-    (let ((m (draw-list-transform *draw-list*)))
-      (multiple-value-bind (x0 y0) (%transform m x y 0.0)
-        (multiple-value-bind (x1 y1) (%transform m (+ x width) (+ y height) 0.0)
-          (intersect-clips (current-clip) (list (min x0 x1) (min y0 y1) (max x0 x1) (max y0 y1))))))))
+    (let ((m (draw-list-transform *draw-list*)) (x0 1e30) (y0 1e30) (x1 -1e30) (y1 -1e30))
+      (loop for (cx cy) in (list (list x y) (list (+ x width) y) (list x (+ y height)) (list (+ x width) (+ y height)))
+            do (multiple-value-bind (px py) (%transform m cx cy 0.0)
+                 (setf x0 (min x0 px) y0 (min y0 py) x1 (max x1 px) y1 (max y1 py))))
+      (intersect-clips (current-clip) (list x0 y0 x1 y1)))))
 
 (defmacro with-clip ((x y width height) &body body)
-  "Draw BODY only inside the rectangle, and inside any WITH-CLIP around this one."
+  "Draw BODY only inside the rectangle, and inside any WITH-CLIP around this one. Under a rotation it
+is the upright rectangle around the one given."
   `(with-state (:clip (clip-to ,x ,y ,width ,height)) ,@body))
 
 (defun call-with-transform (function matrix)

@@ -1,6 +1,6 @@
 #+TITLE: 034 What a review found: drawing and the two renderers
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DONE
 :EPIC: Drawing
 :DEPENDS: 002 005 016 023
 :CREATED: 2026-12-28
@@ -81,3 +81,55 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 * References
 - [[file:../design.md][design.md]], "The draw list" and "Two renderers"
 - [[file:../src/shapes.lisp][src/shapes.lisp]], [[file:../src/software.lisp][src/software.lisp]], [[file:../src/gl.lisp][src/gl.lisp]], [[file:../src/models.lisp][src/models.lisp]]
+
+* Results
+Done on 2026-12-29, but for three defects that are now [[file:041-drawing-left-from-the-review.org][041]]. Seven new tests, 43 checks, and three new checks in
+=tests/gl.lisp=; each fails with the code as it was.
+
+** Where the renderers differed
+- *Lines in space* are cut to the picture (=clip-line=) and then walked along, with no limit of steps. In the scene of
+  =check-space= the software has 41382 pixels of light where OpenGL has 45779; it had 20172
+- *The far plane.* =clip-depth= cuts what is in space at both ends of what the camera sees
+- *Large triangles.* One that reaches more than a million pixels away is cut to the picture first
+  (=draw-large-triangle=), with the function that cuts by depth, =clip-polygon=
+- *=:replace=* writes clear pixels of a triangle too
+- *The filter of an image* is kept by its texture and set when it differs /only OpenGL; a scene in =tests/gl.lisp=/
+- *The depth buffer* was looked at: OpenGL empties it at each =clear=, and the software has a new one each frame. They
+  differ only for a frame that draws in space and does not clear, and that was left
+- /Not done:/ the dark rim on a canvas cleared to =+blank+=. It needs a decision: see 041
+
+** Wrong in both
+- *=:multiply=* is =d*(s*a + 1 - a)= in both. On the card the shader multiplies the colour by its alpha, told by the
+  uniform =raclette_multiply=, since blending cannot. Text has no box around its letters
+- *=clip-to=* takes the upright rectangle around all four corners. Under a rotation that is more than was asked for, and
+  the docstring of =with-clip= says so: a clip is what a card cuts by, and that is upright
+- *Outlines.* One that is half as thick as the short side, or more, is the filled shape, in =draw-rectangle=,
+  =draw-circle= and =draw-ellipse=
+- *Thin shapes.* A filled path or rounded rectangle narrower than a pixel is as much fainter as it is narrower, and its
+  points go in to its middle only, so the rims do not pass each other. The width of a path is found (=path-width=) only
+  when its area by what is around it says it may be thin. The darkness of a sliver still differs with where in a pixel
+  it lies, as the software takes one sample a pixel
+- *Clear colours* are drawn under =:replace= (=drawn-p=)
+- *A closed path of two points* is drawn once, and *a rectangle of a size below zero* goes left and up, with its corners
+  inward, also in =path-rectangle=
+- /Not done:/ the two layers at a sharp corner of a see-through stroke, and the hairline at the bridge to a hole: see 041
+
+** On the graphics card
+- *Shaders.* The parts of a program are deleted whether it compiles or not, and the program if it does not link. The
+  program of a shader that is garbage goes to the box that textures go to /read; nothing here can count what a card holds/
+- *Uniforms* last as long as their =with-shader=: the program reads what each was before it first gives it
+  (=glGetUniformfv=, a new foreign function in =gl.lisp=) and gives it that again when a later one does not name it.
+  =check-uniforms= in =tests/gl.lisp=
+
+** In space
+- *=load-mesh=* looks up each number of a corner when it reads it, so one below zero counts from what has been read, and
+  a corner is known by its three numbers
+- *=draw-sphere=* and *=draw-cylinder=* have at least 3 slices and 2 rings; *=draw-mesh=* with an image, on a mesh that
+  does not say where its points are in one, uses the first pixel
+- *=orbit-camera=* stays 0.0001 from its target, so there is still a direction to it
+- *=ray-hits-sphere=* takes a direction of any length and answers in lengths of it, as =ray-hits-cube= does
+- *=mat4-look-at=* straight along its up takes another direction for the side
+- *=draw-image=* draws nothing of an image of no pixels
+
+=just pictures=: =space.png= is new, since its lines are cut where they leave the picture; it looks the same. Four others
+differ from run to run and were left. =just test=, =just test-gl= and =just lint= pass.

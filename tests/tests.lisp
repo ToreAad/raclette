@@ -638,6 +638,133 @@ layout remember belongs to the window, so that is where to ask for it."
   (is (typep (rl:lerp 0 10 1/3) 'single-float))
   (is (typep (rl:remap 5 0 10 0 1) 'single-float)))
 
+(defun lit (image)
+  "How many pixels of IMAGE are not black."
+  (count-if (lambda (pixel) (/= pixel rl:+black+)) (rl:image-pixels image)))
+
+(test what-is-far-off-in-space-is-drawn-right
+  ;; A line that ends a thousand units outside the picture is whole in it.
+  (let ((image (rl:with-image (200 150)
+                 (rl:clear rl:+black+)
+                 (rl:with-camera-3d ((rl:make-camera)) (rl:draw-line-3d (rl:vec3 -1000 0 0) (rl:vec3 1000 0 0) rl:+white+)))))
+    (is (< 150 (loop for x below 200 count (loop for y below 150 thereis (/= rl:+black+ (rl:pixel image x y)))))))
+  ;; What is farther off than the camera sees is not drawn.
+  (flet ((cube (far)
+           (lit (rl:with-image (200 150)
+                  (rl:clear rl:+black+)
+                  (rl:with-camera-3d ((rl:make-camera :far far)) (rl:draw-cube (rl:vec3 -30 -30 -30) 5 5 5 rl:+red+))))))
+    (is (zerop (cube 20)))
+    (is (plusp (cube 1000))))
+  ;; A triangle that reaches four million pixels away keeps its shape.
+  (let ((image (rl:with-image (100 100)
+                 (rl:clear rl:+black+)
+                 (rl:with-transform (:scale 1000000) (rl:draw-triangle 0 0 4 0 4 2 rl:+red+)))))
+    (is (= rl:+red+ (rl:pixel image 80 30)))
+    (is (= rl:+black+ (rl:pixel image 80 50))))
+  ;; A camera straight above what it looks at sees it.
+  (is (= rl:+red+ (rl:pixel (rl:with-image (200 150)
+                              (rl:clear rl:+black+)
+                              (rl:with-camera-3d ((rl:make-camera :position (rl:vec3 0 10 0)))
+                                (rl:draw-cube (rl:vec3 0 0 0) 2 2 2 rl:+red+)))
+                            100 75))))
+
+(test a-filter-and-a-clip-and-a-replacement
+  ;; Through a filter that is half clear, half of what is there is as it was; through a clear one, all of it.
+  (let ((image (rl:with-image (30 20)
+                 (rl:clear (rl:rgba 100 100 100))
+                 (rl:with-blend (:multiply)
+                   (rl:draw-rectangle 0 0 10 20 (rl:rgba 255 255 255 128))
+                   (rl:draw-rectangle 10 0 10 20 (rl:rgba 128 128 128))
+                   (rl:draw-rectangle 20 0 10 20 (rl:rgba 255 0 0 0))))))
+    (is (near 100 (rl:red (rl:pixel image 5 5)) 1))
+    (is (near 50 (rl:red (rl:pixel image 15 5)) 1))
+    (is (= (rl:rgba 100 100 100) (rl:pixel image 25 5))))
+  ;; Text is in an atlas of clear white, and has no bright box around each letter.
+  (let ((image (rl:with-image (60 30)
+                 (rl:clear (rl:rgba 100 100 100))
+                 (rl:with-blend (:multiply) (rl:draw-text "o" 20 2 rl:+black+ :size 24)))))
+    (is (= (rl:rgba 100 100 100) (rl:pixel image 27 16)) "The middle of the letter.")
+    (is (every (lambda (pixel) (<= (rl:red pixel) 100)) (rl:image-pixels image))))
+  ;; A clip in something that is turned is the upright rectangle around it.
+  (let ((image (rl:with-image (100 100)
+                 (rl:clear rl:+black+)
+                 (rl:with-transform (:x 50 :y 50 :rotation 45)
+                   (rl:with-clip (-10 -10 20 20) (rl:draw-rectangle -30 -30 60 60 rl:+red+))))))
+    (is (equal (list rl:+red+ rl:+red+ rl:+black+) (list (rl:pixel image 50 50) (rl:pixel image 50 38) (rl:pixel image 50 30)))))
+  ;; A clear image that is turned replaces what is there, as an upright one does.
+  (is (= rl:+blank+ (rl:pixel (rl:with-image (40 40)
+                                (rl:clear rl:+red+)
+                                (rl:with-blend (:replace) (rl:draw-image (rl:make-image 20 20) 10 10 :rotation 10)))
+                              20 22)))
+  (finishes (rl:with-image (20 20) (rl:draw-image (rl:make-image 0 0) 1 1 :width 5 :height 5))))
+
+(test shapes-in-space-take-what-they-are-given
+  (finishes (rl:with-image (100 100)
+              (rl:with-camera-3d ((rl:make-camera))
+                (rl:draw-sphere (rl:vec3 0 0 0) 2 rl:+red+ :slices 0 :rings 0)
+                (rl:draw-cylinder (rl:vec3 4 0 0) 1 1 2 rl:+red+ :slices 0)
+                (rl:draw-cylinder (rl:vec3 4 0 0) 1 1 2 rl:+red+ :slices 1)
+                ;; A mesh that does not say where in an image its points are.
+                (rl:draw-mesh (rl:make-mesh (list (rl:vec3 0 0 0) (rl:vec3 1 0 0) (rl:vec3 0 1 0)) '(0 1 2)) rl:+white+
+                              :image (rl:make-image 4 4 :color rl:+red+)))))
+  ;; The direction of a ray may be of any length, and the distance is counted in it.
+  (is (near 4.5 (rl:ray-hits-sphere (rl:vec3 0 0 10) (rl:vec3 0 0 -2) (rl:vec3 0 0 0) 1)))
+  (is (null (rl:ray-hits-sphere (rl:vec3 0 0 10) (rl:vec3 0 0 -2) (rl:vec3 1.5 0 0) 1)))
+  (is (near 4.5 (rl:ray-hits-cube (rl:vec3 0 0 10) (rl:vec3 0 0 -2) (rl:vec3 0 0 0) 2 2 2)))
+  (let ((camera (rl:make-camera)))
+    (rl:orbit-camera camera :zoom 0)
+    (finishes (rl:orbit-camera camera :turn 10))
+    (is (< 0 (rl:v-length (rl:v- (rl:camera-position camera) (rl:camera-target camera))) 0.01)))
+  ;; In a file of two parts, each with its three points and a triangle counted from the end.
+  (uiop:with-temporary-file (:stream out :pathname path :type "obj")
+    (format out "v 0 0 0~%v 1 0 0~%v 0 1 0~%f -3 -2 -1~%v 5 0 0~%v 6 0 0~%v 5 1 0~%f -3 -2 -1~%")
+    (close out)
+    (let ((mesh (rl:load-mesh path)))
+      (is (= 6 (length (rl::mesh-points mesh))))
+      (is (equal '(0 1 2 3 4 5) (sort (coerce (rl::mesh-triangles mesh) 'list) #'<)))
+      (is (near 5 (reduce #'min (subseq (rl::mesh-points mesh) 3) :key #'rl:vec3-x))))))
+
+(test an-outline-as-thick-as-its-shape-is-the-shape
+  (flet ((ink (draw) (ink-area draw)))
+    (let ((whole (ink (lambda () (rl:draw-circle 50 50 10 rl:+black+)))))
+      (is (near (* pi 100) whole 10))
+      (is (= whole (ink (lambda () (rl:draw-circle 50 50 10 rl:+black+ :outline 19)))))
+      (is (= whole (ink (lambda () (rl:draw-circle 50 50 10 rl:+black+ :outline 20)))))
+      (is (< 200 (ink (lambda () (rl:draw-circle 50 50 10 rl:+black+ :outline 5))) 250)))
+    (is (near 2000 (ink (lambda () (rl:draw-rectangle 0 40 100 20 rl:+black+ :outline 40))) 4))
+    (is (near 2000 (ink (lambda () (rl:draw-rectangle 0 40 100 20 rl:+black+ :outline 15 :radius 4))) 30))
+    (is (near (* pi 30 10) (ink (lambda () (rl:draw-ellipse 50 50 30 10 rl:+black+ :outline 25))) 8))
+    ;; One that is thinner is a line still.
+    (is (near (- 2000 (* 96 16)) (ink (lambda () (rl:draw-rectangle 0 40 100 20 rl:+black+ :outline 2))) 4))))
+
+(test a-shape-thinner-than-a-pixel-is-fainter
+  ;; How dark a pixel is depends on where in it the shape is, so it is tried in four places.
+  (flet ((ink (draw) (ink-area draw))
+         (mean (draw) (/ (loop for y in '(50 50.25 50.5 50.75) sum (ink-area (lambda () (funcall draw y)))) 4)))
+    (is (near 16 (mean (lambda (y) (rl:draw-triangle 10 y 90 y 90 (+ y 0.4) rl:+black+))) 5))
+    (is (near 20 (mean (lambda (y) (rl:draw-rectangle 10 y 80 0.25 rl:+black+ :radius 0.1))) 5))
+    (is (> 2 (ink (lambda () (rl:draw-circle 50 50 40 rl:+black+ :start 0 :end 0.01)))))
+    ;; A small one that is as high as it is wide is not.
+    (is (near 2.25 (ink (lambda () (rl:draw-polygon 50 50 4 1.06 rl:+black+))) 0.6))))
+
+(test a-clear-shape-replaces-what-is-there
+  (flet ((left (draw) (rl:pixel (rl:with-image (40 40) (rl:clear rl:+red+) (rl:with-blend (:replace) (funcall draw))) 20 20)))
+    (is (= rl:+blank+ (left (lambda () (rl:draw-circle 20 20 10 rl:+blank+)))))
+    (is (= rl:+blank+ (left (lambda () (rl:draw-rectangle 10 10 20 20 rl:+blank+ :radius 4)))))
+    (is (= rl:+blank+ (left (lambda () (rl:draw-triangle 5 5 35 5 20 35 rl:+blank+)))))
+    (is (= rl:+blank+ (left (lambda () (rl:draw-line 5 20 35 20 rl:+blank+ :thickness 6)))))
+    ;; Where it is drawn over what is there, it is nothing.
+    (is (= rl:+red+ (rl:pixel (rl:with-image (40 40) (rl:clear rl:+red+) (rl:draw-circle 20 20 10 rl:+blank+)) 20 20)))))
+
+(test a-rectangle-may-go-left-and-up-and-a-line-there-and-back
+  (flet ((drawn (draw) (rl:image-pixels (rl:with-image (80 60) (rl:clear rl:+white+) (funcall draw)))))
+    (is (equalp (drawn (lambda () (rl:draw-rectangle 20 20 30 20 rl:+black+ :radius 5)))
+                (drawn (lambda () (rl:draw-rectangle 50 40 -30 -20 rl:+black+ :radius 5)))))
+    (is (equalp (drawn (lambda () (rl:draw-rectangle 20 20 30 20 rl:+black+ :radius '(8 0 4 0))))
+                (drawn (lambda () (rl:draw-rectangle 50 40 -30 -20 rl:+black+ :radius '(8 0 4 0))))))
+    (is (equalp (drawn (lambda () (rl:draw-lines '(10 30 70 30) (rl:rgba 0 0 0 128) :thickness 4)))
+                (drawn (lambda () (rl:draw-lines '(10 30 70 30) (rl:rgba 0 0 0 128) :thickness 4 :closed t)))))))
+
 (test mistyped-events-are-errors
   (signals error (with-frames () nil (frames '((:mouse-wheel 0 1))))))
 

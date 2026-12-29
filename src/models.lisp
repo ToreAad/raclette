@@ -140,16 +140,16 @@ to 1, across and down, and returns a point and the direction it faces."
           (corners i (+ i 1) (+ i w 1) i (+ i w 1) (+ i w)))))))
 
 (defun draw-sphere (center radius color &key (rings 16) (slices 24))
-  "Draw a ball around the point CENTER, made of RINGS by SLICES squares."
+  "Draw a ball around the point CENTER, made of RINGS by SLICES squares: at least 2 by 3."
   (draw-surface (lambda (u v)
                   (let* ((a (* 2 +pi+ u)) (b (* +pi+ v))
                          (n (vec3 (* (sin b) (cos a)) (cos b) (* (sin b) (sin a)))))
                     (values (v+ center (v* n radius)) n)))
-                slices rings color))
+                (max 3 (round slices)) (max 2 (round rings)) color))
 
 (defun draw-cylinder (base top-radius bottom-radius height color &key (slices 24))
-  "Draw a cylinder, or with a TOP-RADIUS of 0 a cone, that stands on the point BASE."
-  (let ((slope (/ (- bottom-radius top-radius) (max height 1e-6))))
+  "Draw a cylinder, or with a TOP-RADIUS of 0 a cone, that stands on the point BASE. It has SLICES sides, at least 3."
+  (let ((slope (/ (- bottom-radius top-radius) (max height 1e-6))) (slices (max 3 (round slices))))
     (flet ((ring (angle radius y)
              (v+ base (vec3 (* radius (cos angle)) y (* radius (sin angle))))))
       (draw-surface (lambda (u v)
@@ -199,8 +199,9 @@ TRIANGLES. NORMALS, one vec3 for each point, are worked out if not given."
     (with-geometry ((length points) (length triangles))
       (dotimes (i (length points))
         (let ((p (aref points i)) (u +white-spot+) (v +white-spot+))
+          ;; A mesh that does not say where in an image its points are has the first pixel of it all over.
           (when image
-            (destructuring-bind (s r) (aref coordinates i)
+            (destructuring-bind (s r) (if (< i (length coordinates)) (aref coordinates i) '(0 0))
               (setf u (* (f32 s) (image-width image)) v (* (f32 r) (image-height image)))))
           (vertex (vec3-x p) (vec3-y p) (vec3-z p) u v (shade color (aref normals i)))))
       (loop for i across triangles do (corners i)))))
@@ -234,15 +235,18 @@ TRIANGLES. NORMALS, one vec3 for each point, are worked out if not given."
         (coordinates (make-array 0 :adjustable t :fill-pointer t)) (triangles '())
         (corners (make-hash-table :test #'equal)) (order '()))
     (labels ((numbers (words) (mapcar #'parse-number words))
+             ;; A number below zero counts back from what has been read so far, so it is looked up at once.
              (index (word vector)
                (unless (string= word "")
                  (let ((i (parse-integer word))) (if (minusp i) (+ (length vector) i) (1- i)))))
-             (corner (word)
-               (or (gethash word corners)
-                   (progn (push word order) (setf (gethash word corners) (hash-table-count corners)))))
              (parts (word)
                (let* ((a (position #\/ word)) (b (and a (position #\/ word :start (1+ a)))))
-                 (list (subseq word 0 a) (if a (subseq word (1+ a) b) "") (if b (subseq word (1+ b)) "")))))
+                 (list (index (subseq word 0 a) points) (index (if a (subseq word (1+ a) b) "") coordinates)
+                       (index (if b (subseq word (1+ b)) "") normals))))
+             (corner (word)
+               (let ((key (parts word)))
+                 (or (gethash key corners)
+                     (progn (push key order) (setf (gethash key corners) (hash-table-count corners)))))))
       (with-open-file (in (file-path path))
         (loop for line = (read-line in nil)
               while line
@@ -257,15 +261,13 @@ TRIANGLES. NORMALS, one vec3 for each point, are worked out if not given."
                           (let ((corners (mapcar #'corner words)))
                             (loop for (b c) on (rest corners)
                                   while c do (setf triangles (list* c b (first corners) triangles)))))))))
-      (let ((order (mapcar #'parts (nreverse order))))
-        (make-mesh (loop for (p) in order collect (aref points (index p points)))
+      (let ((order (nreverse order)))
+        (make-mesh (loop for (p) in order collect (aref points p))
                    (nreverse triangles)
                    :coordinates (when (plusp (length coordinates))
-                                  (loop for (nil c) in order
-                                        for i = (index c coordinates)
-                                        collect (if i (aref coordinates i) '(0 0))))
-                   :normals (when (and (plusp (length normals)) (every (lambda (c) (string/= "" (third c))) order))
-                              (loop for (nil nil n) in order collect (aref normals (index n normals)))))))))
+                                  (loop for (nil c) in order collect (if c (aref coordinates c) '(0 0))))
+                   :normals (when (and (plusp (length normals)) (every #'third order))
+                              (loop for (nil nil n) in order collect (aref normals n))))))))
 
 ;;; Between the screen and space.
 
@@ -287,15 +289,17 @@ its direction, two vec3s, as values. Give it the mouse to find what is pointed a
         (values near (v-normalize (v- far near)))))))
 
 (defun ray-hits-sphere (origin direction center radius)
-  "How far along the ray it meets the ball, or nil."
-  (let* ((to (v- center origin)) (along (v-dot to direction))
-         (root (- (* radius radius) (- (v-dot to to) (* along along)))))
-    (when (>= root 0)
-      (let ((near (- along (sqrt root))) (far (+ along (sqrt root))))
-        (cond ((>= near 0) near) ((>= far 0) far))))))
+  "How far along the ray it meets the ball, in lengths of DIRECTION, or nil."
+  (let* ((to (v- center origin)) (square (v-dot direction direction)))
+    (when (plusp square)
+      (let* ((along (/ (v-dot to direction) square))
+             (root (/ (- (* radius radius) (- (v-dot to to) (* along along square))) square)))
+        (when (>= root 0)
+          (let ((near (- along (sqrt root))) (far (+ along (sqrt root))))
+            (cond ((>= near 0) near) ((>= far 0) far))))))))
 
 (defun ray-hits-cube (origin direction center width height depth)
-  "How far along the ray it meets the box, or nil."
+  "How far along the ray it meets the box, in lengths of DIRECTION, or nil."
   (let ((near 0.0) (far 1e30))
     (loop for (o d c size) in `((,(vec3-x origin) ,(vec3-x direction) ,(vec3-x center) ,width)
                                 (,(vec3-y origin) ,(vec3-y direction) ,(vec3-y center) ,height)
@@ -309,11 +313,11 @@ its direction, two vec3s, as values. Give it the mouse to find what is pointed a
 
 (defun orbit-camera (camera &key (turn 0) (tilt 0) (zoom 1))
   "Move CAMERA around its target: TURN degrees to the side, TILT degrees up,
-and ZOOM times as far away. Returns CAMERA."
-  (let* ((offset (v- (camera-position camera) (camera-target camera))) (distance (v-length offset))
+and ZOOM times as far away, but never all the way to it. Returns CAMERA."
+  (let* ((offset (v- (camera-position camera) (camera-target camera))) (distance (max 1e-4 (v-length offset)))
          (yaw (+ (atan (vec3-x offset) (vec3-z offset)) (radians turn)))
          (pitch (clamp (+ (asin (clamp (/ (vec3-y offset) distance) -1.0 1.0)) (radians tilt)) -1.55 1.55))
-         (distance (* distance (f32 zoom))))
+         (distance (max 1e-4 (* distance (f32 zoom)))))
     (setf (camera-position camera)
           (v+ (camera-target camera)
               (vec3 (* distance (cos pitch) (sin yaw)) (* distance (sin pitch)) (* distance (cos pitch) (cos yaw)))))

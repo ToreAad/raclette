@@ -27,17 +27,21 @@
 
 (defun make-corner () (make-f32-vector 10))
 
-(defun clip-near (corners)
-  "The polygon CORNERS, a list, without what is behind the eye."
-  (flet ((depth (c) (+ (aref c 2) (aref c 3) -1e-5)))
-    (if (every (lambda (c) (plusp (depth c))) corners)
-        corners
-        (loop for (a next) on corners
-              for b = (or next (first corners))
-              for da = (depth a) for db = (depth b)
-              when (plusp da) collect a
-              when (and b (minusp (* da db)))
-                collect (map 'corner (lambda (p q) (lerp p q (/ da (- da db)))) a b)))))
+(defun clip-polygon (corners inside)
+  "The polygon CORNERS, a list, without the part where INSIDE, a function of a corner, is not positive."
+  (if (every (lambda (c) (plusp (funcall inside c))) corners)
+      corners
+      (loop for (a next) on corners
+            for b = (or next (first corners))
+            for da of-type single-float = (funcall inside a) for db of-type single-float = (funcall inside b)
+            when (plusp da) collect a
+            when (minusp (* da db))
+              collect (map 'corner (lambda (p q) (lerp p q (/ da (- da db)))) a b))))
+
+(defun clip-depth (corners)
+  "The polygon CORNERS without what is behind the eye, and without what is farther off than the camera sees."
+  (clip-polygon (clip-polygon corners (lambda (c) (+ (aref c 2) (aref c 3) -1e-5)))
+                (lambda (c) (- (aref c 3) (aref c 2)))))
 
 (defun project-corner (corner width height)
   "CORNER, in the coordinates of a camera, on a screen of WIDTH by HEIGHT. Its w
@@ -85,8 +89,9 @@ becomes 1/w, and what is to be blended in perspective is multiplied by that."
             (flet ((channel (s d) (min 255 (+ d (floor (* s a) 255)))))
               (rgba (channel (red source) (red target)) (channel (green source) (green target))
                     (channel (blue source) (blue target)) (min 255 (+ a (alpha target)))))))
-    (:multiply (let ((rest (- 255 (alpha source))))
-                 (flet ((channel (s d) (min 255 (floor (* d (+ s rest)) 255))))
+    ;; Where the source is clear the target stays, so a clear source of any colour changes nothing.
+    (:multiply (let* ((a (alpha source)) (rest (- 255 a)))
+                 (flet ((channel (s d) (floor (* d (+ (round (* s a) 255) rest)) 255)))
                    (rgba (channel (red source) (red target)) (channel (green source) (green target))
                          (channel (blue source) (blue target)) (alpha target)))))))
 
@@ -150,13 +155,25 @@ the line on its left or along its top."
                    (the u8 (round (clamp (* w value) 0.0 255.0)))))
             (let ((color (modulate (rgba (channel (sum 6)) (channel (sum 7)) (channel (sum 8)) (channel (sum 9)))
                                    (if image (sample-image image (* w (sum 4)) (* w (sum 5))) +white+))))
-              (when (plusp (alpha color))
+              (when (or (plusp (alpha color)) (eq mode :replace))
                 (when depths (setf (aref depths at) z))
                 (setf (aref pixels at) (mix-pixel color (aref pixels at) mode))))))))))
+
+(defun draw-large-triangle (surface state bounds a b c)
+  "Draw the triangle A B C, which reaches farther than places are counted: only the part of it around BOUNDS."
+  (destructuring-bind (x0 y0 x1 y1) bounds
+    (let ((polygon (list a b c)))
+      (loop for (i limit sign) in (list (list 0 (- x0 1.0) 1.0) (list 0 (+ x1 1.0) -1.0)
+                                        (list 1 (- y0 1.0) 1.0) (list 1 (+ y1 1.0) -1.0))
+            do (setf polygon (clip-polygon polygon (lambda (corner) (* sign (- (aref corner i) limit))))))
+      (loop for (p q) on (rest polygon)
+            while q do (draw-software-triangle surface state bounds (first polygon) p q)))))
 
 (defun draw-software-triangle (surface state bounds a b c)
   "Draw the triangle A B C, corners on the screen, inside BOUNDS."
   (declare (type corner a b c))
+  (when (loop for corner in (list a b c) thereis (or (> (abs (aref corner 0)) 1e6) (> (abs (aref corner 1)) 1e6)))
+    (return-from draw-software-triangle (draw-large-triangle surface state bounds a b c)))
   (let ((ax (fix256 (aref a 0))) (ay (fix256 (aref a 1)))
         (bx (fix256 (aref b 0))) (by (fix256 (aref b 1)))
         (cx (fix256 (aref c 0))) (cy (fix256 (aref c 1))))
@@ -348,11 +365,32 @@ one colour, as %QUAD makes them; else nil."
                                            (setf (aref pixels at)
                                                  (mix-pixel (modulate color texel) (aref pixels at) mode))))))))))))))
 
+(defun clip-line (a b bounds)
+  "The part of the line between the corners A and B that is in BOUNDS: two corners as values, or nil."
+  (destructuring-bind (x0 y0 x1 y1) bounds
+    (let ((first 0.0) (last 1.0))
+      (flet ((cut (from to low high)
+               (let ((d (- to from)))
+                 (if (zerop d)
+                     (unless (<= low from high) (return-from clip-line nil))
+                     (let ((p (/ (- low from) d)) (q (/ (- high from) d)))
+                       (setf first (max first (min p q)) last (min last (max p q))))))))
+        (cut (aref a 0) (aref b 0) (f32 x0) (f32 x1))
+        (cut (aref a 1) (aref b 1) (f32 y0) (f32 y1)))
+      (when (<= first last)
+        (flet ((at (f) (map 'corner (lambda (p q) (lerp p q f)) a b)))
+          (values (at first) (at last)))))))
+
 (defun draw-software-line (surface state bounds a b)
   "Draw a line one pixel wide between the corners A and B on the screen."
+  ;; A line in space may end a million pixels from the picture, so it is cut to it before it is walked along.
+  (multiple-value-bind (a b) (clip-line a b bounds)
+    (when a (draw-clipped-line surface state bounds a b))))
+
+(defun draw-clipped-line (surface state bounds a b)
   (let* ((target (surface-image surface)) (depths (and (state-projection state) (surface-depth-buffer surface)))
          (dx (- (aref b 0) (aref a 0))) (dy (- (aref b 1) (aref a 1)))
-         (steps (min 20000 (max 1 (ceiling (max (abs dx) (abs dy)))))))
+         (steps (max 1 (ceiling (max (abs dx) (abs dy))))))
     (destructuring-bind (x0 y0 x1 y1) bounds
       (loop for i from 0 to steps
             do (let* ((f (/ (f32 i) steps)) (x (floor (+ (aref a 0) (* f dx)))) (y (floor (+ (aref a 1) (* f dy)))))
@@ -407,7 +445,7 @@ one colour, as %QUAD makes them; else nil."
                                  (setf (aref corner 0) (* density (aref corner 0))
                                        (aref corner 1) (* density (aref corner 1)))))
                       (let ((polygon (if matrix
-                                         (mapcar (lambda (c) (project-corner c width height)) (clip-near corners))
+                                         (mapcar (lambda (c) (project-corner c width height)) (clip-depth corners))
                                          corners)))
                         (if lines
                             (when (rest polygon)

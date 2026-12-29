@@ -44,6 +44,7 @@
   (gl-use-program "glUseProgram" :void (program :uint32))
   (gl-delete-program "glDeleteProgram" :void (program :uint32))
   (gl-get-uniform-location "glGetUniformLocation" :int (program :uint32) (name :string))
+  (gl-get-uniform-fv "glGetUniformfv" :void (program :uint32) (location :int) (values :pointer))
   (gl-uniform-1i "glUniform1i" :void (location :int) (value :int))
   (gl-uniform-1f "glUniform1f" :void (location :int) (x :float))
   (gl-uniform-2f "glUniform2f" :void (location :int) (x :float) (y :float))
@@ -137,7 +138,8 @@
 
 (defstruct program
   "A shader as a graphics card has it. GARBAGE is the box of the desktop, which also tells one card from another."
-  (name 0) (garbage nil) (source "") (locations (make-hash-table :test #'equal)))
+  (name 0) (garbage nil) (source "") (locations (make-hash-table :test #'equal))
+  (initial (make-hash-table :test #'equal))) ; what the uniforms that WITH-SHADER has given were before
 
 (defvar *plain-shader*
   (make-shader "vec4 effect(vec4 color, sampler2D image, vec2 uv, vec2 position) {
@@ -160,10 +162,13 @@ void main() {
 
 (defvar *fragment-frame* (concatenate 'string *glsl-version* "
 in vec4 tint; in vec2 place; in vec2 where; out vec4 result;
-uniform sampler2D raclette_image; uniform float time; uniform vec2 resolution;
+uniform sampler2D raclette_image; uniform float time; uniform vec2 resolution; uniform float raclette_multiply;
 #line 1
 ~A
-void main() { result = effect(tint, raclette_image, place, where); }
+void main() {
+  result = effect(tint, raclette_image, place, where);
+  result.rgb *= mix(1.0, result.a, raclette_multiply);
+}
 "))
 
 (defun compile-shader-part (type source shown)
@@ -182,39 +187,76 @@ void main() { result = effect(tint, raclette_image, place, where); }
     shader))
 
 (defun compile-program (desktop source)
-  (let ((vertex (compile-shader-part +gl-vertex-shader+ *vertex-source* *vertex-source*))
-        (fragment (compile-shader-part +gl-fragment-shader+ (format nil *fragment-frame* source) source))
-        (program (gl-create-program)))
-    (gl-attach-shader program vertex)
-    (gl-attach-shader program fragment)
-    (loop for name in '("vertex_position" "vertex_texel" "vertex_color") for i from 0
-          do (gl-bind-attrib-location program i name))
-    (gl-link-program program)
-    (gl-delete-shader vertex)
-    (gl-delete-shader fragment)
-    (cffi:with-foreign-object (status :int)
-      (gl-get-program-iv program +gl-link-status+ status)
-      (when (zerop (cffi:mem-ref status :int))
-        (error 'shader-error :log "Its parts do not fit together." :source source)))
-    (make-program :name program :garbage (desktop-garbage desktop) :source source)))
+  (let ((vertex (compile-shader-part +gl-vertex-shader+ *vertex-source* *vertex-source*)) (fragment nil))
+    ;; A shader with a mistake in it is tried again in each frame, so nothing of it may be left on the card.
+    (unwind-protect
+         (let ((program (gl-create-program)))
+           (setf fragment (compile-shader-part +gl-fragment-shader+ (format nil *fragment-frame* source) source))
+           (gl-attach-shader program vertex)
+           (gl-attach-shader program fragment)
+           (loop for name in '("vertex_position" "vertex_texel" "vertex_color") for i from 0
+                 do (gl-bind-attrib-location program i name))
+           (gl-link-program program)
+           (cffi:with-foreign-object (status :int)
+             (gl-get-program-iv program +gl-link-status+ status)
+             (when (zerop (cffi:mem-ref status :int))
+               (gl-delete-program program)
+               (error 'shader-error :log "Its parts do not fit together." :source source)))
+           (make-program :name program :garbage (desktop-garbage desktop) :source source))
+      (gl-delete-shader vertex)
+      (when fragment (gl-delete-shader fragment)))))
 
 (defun shader-program-for (desktop shader)
   "SHADER compiled for DESKTOP; again, if its source has changed."
   (let ((program (shader-program shader)))
     (if (and program (eq (desktop-garbage desktop) (program-garbage program)) (eq (program-source program) (shader-source shader)))
         program
-        (prog1 (setf (shader-program shader) (compile-program desktop (shader-source shader)))
-          (when (and program (eq (desktop-garbage desktop) (program-garbage program)))
-            (gl-delete-program (program-name program)))))))
+        (let ((new (compile-program desktop (shader-source shader))) (box (desktop-garbage desktop)))
+          (when (and program (eq box (program-garbage program)))
+            (gl-delete-program (program-name program))
+            (setf (program-name program) 0)) ; so that it is not deleted again when the shader is garbage
+          ;; As for a texture: the finalizer only puts the program where the window's thread finds it.
+          (tg:finalize shader (lambda ()
+                                #+sbcl (sb-ext:atomic-push new (car box))
+                                #-sbcl (push new (car box))))
+          (setf (shader-program shader) new)))))
+
+(defun uniform-location (program name)
+  (let ((locations (program-locations program)))
+    (or (gethash name locations)
+        (setf (gethash name locations)
+              (gl-get-uniform-location (program-name program)
+                                       (if (stringp name) name (substitute #\_ #\- (string-downcase name))))))))
+
+(defun read-uniform (program name like)
+  "The value that the uniform NAME of PROGRAM has, as a value of the kind that LIKE is."
+  (let ((location (uniform-location program name)))
+    (cffi:with-foreign-object (floats :float 16)
+      (dotimes (i 16) (setf (cffi:mem-aref floats :float i) 0.0))
+      (unless (minusp location) (gl-get-uniform-fv (program-name program) location floats))
+      (flet ((numbers (count) (loop for i below count collect (cffi:mem-aref floats :float i))))
+        (etypecase like
+          (real (first (numbers 1)))
+          (vec3 (apply #'vec3 (numbers 3)))
+          (mat4 (make-array 16 :element-type 'single-float :initial-contents (numbers 16)))
+          (list (numbers (length like))))))))
+
+(defun set-uniforms (program uniforms)
+  "Give PROGRAM the UNIFORMS of a WITH-SHADER, names and values in turn. A uniform that an earlier one gave,
+and this one does not, is again what it was at first: a value lasts as long as its WITH-SHADER."
+  (let ((initial (program-initial program)))
+    (loop for (name value) on uniforms by #'cddr
+          do (unless (nth-value 1 (gethash name initial))
+               (setf (gethash name initial) (read-uniform program name value)))
+             (set-uniform program name value))
+    (maphash (lambda (name value)
+               (unless (loop for (given) on uniforms by #'cddr thereis (equal given name))
+                 (set-uniform program name value)))
+             initial)))
 
 (defun set-uniform (program name value)
   "Give the uniform NAME, a string or a keyword, of PROGRAM the VALUE."
-  (let* ((locations (program-locations program))
-         (location (or (gethash name locations)
-                       (setf (gethash name locations)
-                             (gl-get-uniform-location (program-name program)
-                                                      (if (stringp name) name
-                                                          (substitute #\_ #\- (string-downcase name))))))))
+  (let ((location (uniform-location program name)))
     (etypecase value
       (real (gl-uniform-1f location (f32 value)))
       (vec3 (gl-uniform-3f location (vec3-x value) (vec3-y value) (vec3-z value)))
@@ -266,7 +308,7 @@ drawn on canvases since the window opened is lost."
 
 (defstruct texture
   "The copy of an image on a graphics card. GARBAGE is the box of the desktop, which also tells one card from another."
-  (name 0) (garbage nil) (version -1 :type fixnum)
+  (name 0) (garbage nil) (version -1 :type fixnum) (filter nil)
   (framebuffer nil) (depth nil))        ; when it is drawn on
 
 (defun free-texture (texture)
@@ -276,11 +318,14 @@ drawn on canvases since the window opened is lost."
     (gl-delete #'gl-delete-renderbuffers (texture-depth texture))))
 
 (defun free-garbage (desktop)
-  "Free the textures of images that have been garbage collected."
+  "Free the textures of images, and the programs of shaders, that have been garbage collected."
   (let ((box (desktop-garbage desktop)))
     (loop while (car box)
-          do (let ((texture #+sbcl (sb-ext:atomic-pop (car box)) #-sbcl (pop (car box))))
-               (when texture (free-texture texture))))))
+          do (let ((thing #+sbcl (sb-ext:atomic-pop (car box)) #-sbcl (pop (car box))))
+               (etypecase thing
+                 (null)
+                 (texture (free-texture thing))
+                 (program (gl-delete-program (program-name thing))))))))
 
 (defun image-on-card (desktop image)
   "The texture of IMAGE in DESKTOP, made or brought up to date first if need be."
@@ -295,12 +340,15 @@ drawn on canvases since the window opened is lost."
                              #+sbcl (sb-ext:atomic-push texture (car box))
                              #-sbcl (push texture (car box))))))
     (gl-bind-texture +gl-texture-2d+ (texture-name texture))
-    (unless (= (texture-version texture) (image-version image))
+    ;; The filter of an image may be set at any time, with no change to its pixels.
+    (unless (eq (texture-filter texture) (image-filter image))
       (let ((filter (if (eq (image-filter image) :nearest) +gl-nearest+ +gl-linear+)))
         (gl-tex-parameter-i +gl-texture-2d+ +gl-texture-min-filter+ filter)
-        (gl-tex-parameter-i +gl-texture-2d+ +gl-texture-mag-filter+ filter)
-        (gl-tex-parameter-i +gl-texture-2d+ +gl-texture-wrap-s+ +gl-clamp-to-edge+)
-        (gl-tex-parameter-i +gl-texture-2d+ +gl-texture-wrap-t+ +gl-clamp-to-edge+))
+        (gl-tex-parameter-i +gl-texture-2d+ +gl-texture-mag-filter+ filter))
+      (setf (texture-filter texture) (image-filter image)))
+    (unless (= (texture-version texture) (image-version image))
+      (gl-tex-parameter-i +gl-texture-2d+ +gl-texture-wrap-s+ +gl-clamp-to-edge+)
+      (gl-tex-parameter-i +gl-texture-2d+ +gl-texture-wrap-t+ +gl-clamp-to-edge+)
       (cffi:with-pointer-to-vector-data (pixels (image-pixels image))
         (gl-tex-image-2d +gl-texture-2d+ 0 +gl-rgba8+ (image-width image) (image-height image) 0
                          +gl-rgba+ +gl-unsigned-int-8-8-8-8+ pixels))
@@ -337,6 +385,7 @@ drawn on canvases since the window opened is lost."
   (ecase mode
     (:alpha (gl-blend-func-separate +gl-src-alpha+ +gl-one-minus-src-alpha+ +gl-one+ +gl-one-minus-src-alpha+))
     (:add (gl-blend-func-separate +gl-src-alpha+ +gl-one+ +gl-one+ +gl-one+))
+    ;; With the colour multiplied by its alpha, which the shader does, a clear source changes nothing.
     (:multiply (gl-blend-func-separate +gl-dst-color+ +gl-one-minus-src-alpha+ +gl-zero+ +gl-one+))
     (:replace (gl-blend-func-separate +gl-one+ +gl-zero+ +gl-one+ +gl-zero+))))
 
@@ -375,10 +424,11 @@ drawn on canvases since the window opened is lost."
              (let ((matrix (or matrix (mat4-orthographic 0 width height 0 -1 1))))
                (set-uniform program "matrix" (if canvas (mat4* (mat4-scale 1 -1 1) matrix) matrix)))
              (set-uniform program "image_size" (list (image-width image) (image-height image)))
+             (set-uniform program "raclette_multiply" (if (eq (state-blend state) :multiply) 1 0))
              (when (state-shader state)
                (set-uniform program "time" (- (now) (desktop-opened desktop)))
                (set-uniform program "resolution" (list width height))
-               (loop for (name value) on (state-uniforms state) by #'cddr do (set-uniform program name value)))
+               (set-uniforms program (state-uniforms state)))
              (gl-draw-elements (if (state-lines state) +gl-lines+ +gl-triangles+) (command-count command)
                                +gl-unsigned-int+ (cffi:make-pointer (* 4 (command-start command)))))))
     ;; The card now has a newer picture than the image has, and keeps it:

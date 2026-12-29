@@ -127,9 +127,14 @@
             0 0 -1 0))))
 
 (defun mat4-look-at (eye target up)
-  "The view from EYE towards TARGET, with UP upwards."
+  "The view from EYE towards TARGET, with UP upwards. Straight along UP, it is as if one had bowed down, or back."
   (let* ((back (v-normalize (v- eye target)))
-         (right (v-normalize (v-cross up back)))
+         (side (v-cross up back))
+         ;; Looking straight up or down, UP does not say which way is to the right.
+         (side (if (< (v-length side) (* 1e-6 (v-length up)))
+                   (v-cross (if (> (abs (vec3-z back)) 0.9) (vec3 0 1 0) (vec3 0 0 -1)) back)
+                   side))
+         (right (v-normalize side))
          (up (v-cross back right)))
     (mat4 (vec3-x right) (vec3-y right) (vec3-z right) (- (v-dot right eye))
           (vec3-x up) (vec3-y up) (vec3-z up) (- (v-dot up eye))
