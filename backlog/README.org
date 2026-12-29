@@ -71,6 +71,7 @@ works, and =AGENTS.md= how to work on it.
 | [[file:032-sbcl-on-android.org][032]] | DONE | SBCL on Android |
 | [[file:039-review-sdl-page-android.org][039]] | DONE | What a review found: SDL, the page and Android |
 | [[file:042-platforms-left-from-the-review.org][042]] | DOING | What is left of the review of SDL, the page and Android |
+| [[file:044-sly-and-a-profiler-in-debuggable-apps.org][044]] | DONE | SLY and a profiler in debuggable apps for Android |
 
 * More of the originals
 | Item | Status | Title |

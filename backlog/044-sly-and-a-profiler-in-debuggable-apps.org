@@ -1,0 +1,145 @@
+#+TITLE: 044 SLY and a profiler in debuggable apps for Android
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Platforms and shipping
+:DEPENDS: 032
+:CREATED: 2026-12-29
+:END:
+
+* Goal
+An app made with SBCL and =debuggable = true= can be worked on from SLY, and profiled with icicl, over the cable. An app
+made without it has none of that in it, and one cannot be taken for the other.
+
+* Scope
+** What there is
+- =nix/android.nix=: =debuggable= is false unless it is asked for. It only sets =android:debuggable= in the manifest, and
+  =RacletteActivity= then listens for the broadcast that =just android-evaluate= sends. The core is the same with and
+  without it: =android/image.lisp= loads raclette and the systems of the program, and neither Slynk nor =sb-sprof=
+- So there is no server for SLY to connect to, and icicl, which installs itself through Slynk and samples with
+  =sb-sprof=, has nothing to begin with. =nix/sbcl-android.nix= does compile =sprof.c= into the runtime
+
+** For debuggable apps with SBCL
+- The core has Slynk and =sb-sprof= as well. Both are in the SBCL that makes the core; =image.lisp= has to be told to
+  load them
+- When the program starts, a Slynk server listens on a port of the telephone's own =127.0.0.1=, 4005 unless another is
+  given. =adb forward tcp:4005 tcp:4005= brings it to the desk; =M-x sly-connect= there
+- icicl needs a second port, back from the telephone, for its samples: =adb reverse tcp:4015 tcp:4015= and
+  =icicl --samples-port 4015= (icicl's item 006). A recipe in the justfile makes both forwards
+- A socket needs =android.permission.INTERNET= on Android, also one that only listens on the telephone itself /to be
+  found out/. If so, a debuggable app gets it by itself, and an app that did not ask for it does not
+- Only SBCL. Slynk can run in ECL, but nobody has asked
+
+** Only when asked for
+- =debuggable= stays false unless it is written. Slynk and =sb-sprof= are in the core only then, so an app made without
+  it cannot be made to listen, whatever is sent to it
+- The server starts only if Android too says that the app is debuggable, as the broadcast is listened for today. A core
+  that came into another APK by mistake stays silent
+- =debuggable = true= with =signed = false= is refused when the app is made. =signed = false= is how an app is made to be
+  signed with a key of one's own, which is how it is given to others
+- The APK of a debuggable app has another name, ending in =-debug.apk=. Today =just android= and =just android-install=
+  both leave =result-android/raclette-examples.apk=, the second one debuggable, and nothing tells them apart
+- Whether the app should also say so on the screen, or have another id so that both can be installed, is to be decided
+
+** To be found out
+- Whether =sb-sprof= can sample inside an app. For processor time it uses a timer of the whole process, as far as is
+  known, so =SIGPROF= may arrive in threads that Android made and Lisp does not know. Allocation needs no timer and is to
+  be tried first
+- Whether the server can be reached while the program is in the background, where Android may stop its threads
+- Where source is found. The core is made in a sandbox, so the paths it remembers for definitions may be of no use on
+  the desk, to =M-.= and to icicl alike
+- What icicl's question about the name of the program answers here, where SBCL was not started from a file of its own
+
+* Acceptance criteria
+- In the emulator, with the examples made with SBCL and =debuggable = true=: SLY connects through the forward, and a
+  function redefined from the editor is seen in the next frame. Recorded
+- icicl shows where the gallery allocates. For processor time it either works, or this says why not. Recorded
+- A check reads the core of an app made without =debuggable= and fails if it has a package SLYNK or SB-SPROF. The
+  manifest of that app has no permission that was not asked for
+- =debuggable = true= with =signed = false= does not evaluate, and says why
+- =docs/android.md= says how to connect, and that such an app is not for others to have
+- =just check= passes
+
+* Results
+Done on 2026-12-30, and tried in Google's emulator: Android 16 for x86-64, SBCL 2.6.9, the examples. *Not tried on a
+telephone*, so not on ARM and not over a real cable; the core for ARM is made with the same steps.
+
+** What was made
+- =android/image.lisp= is told which kind of core it makes. For =debuggable = true= it loads =sb-sprof=, Slynk, the
+  nine systems that SLY has Slynk load when it connects, and =android/serve.lisp=. The APK for one processor grows from
+  17.4 to 18.4 MB
+- =serve.lisp= has =serve-sly=, which listens on =127.0.0.1=. =RacletteActivity= gives the port, 4005 or the extra
+  =slynk= of the intent, only when Android says that the app is debuggable; =raclette.c= passes it on
+- =just android-connect [port] [samples]= makes both forwards. =just android-install= installs
+  =result-android/raclette-examples-debug.apk=, which is what a debuggable app is now called
+- =debuggable = true= with =signed = false=: =nix eval= ends with "debuggable = true makes a program that runs whatever
+  Lisp it is sent, and signed = false one to sign and give to others: not both"
+- =docs/android.md= has "A program that can be changed while it runs"; =design.md= has the reasons
+
+** SLY, recorded
+With the SLY that is installed here (sly-20260402.2249, in Emacs 30.2 without a window), through =adb forward=:
+- It connects: Slynk 1.0.43, =("SBCL" "2.6.9" "X86-64" "Linux")=, and every contrib is there already, so nothing is
+  looked for on the telephone. Arglists work
+- =C-c C-c= (=sly-compile-defun=) on a =frame= of the gallery with another heading: "Compiled and loaded: 1 redefinition
+  [0.00 secs]", and the screenshot taken after it has the new heading, "changed from SLY". The file that Slynk writes
+  for this goes in the cache directory of the app
+- An error in a frame while SLY is connected comes up in =sly-db=, with RETRY-FRAME, SKIP-FRAME, CLOSE-WINDOW and
+  ABORT. The frame was put right with =C-c C-c= and SKIP-FRAME taken, and the program went on at 60 frames a second.
+  An error in a thread of the program comes up there too. With nobody connected, the first is shown and ends the
+  program and the second ends its thread, as before
+- =just android-evaluate= works beside it
+
+** icicl, recorded
+icicl was driven from a script, with its own functions and no window: =start-profile= on port 4005, the samples on 4015
+through =adb reverse=, a finger scrolling the gallery meanwhile.
+- *Allocation works.* A batch a second; in 12 seconds 134 samples in the thread of the program, most in =raclette:mat4=
+  (25), =raclette:draw-rectangle= (18), =raclette.ui::make-stop= (15), =get-output-stream-string= (13) and
+  =raclette::make-command= (11)
+- *Processor time works.* About 15 samples a second at rest and 200 while the finger moved, all in the thread of the
+  program, and most of them in C: =read=, =clock_gettime= and SDL's counters. No signal was seen to do harm in a thread
+  that Lisp does not know: the program kept its 60 frames a second
+- *Elapsed time works* as well, and has every thread of Lisp, about 1000 samples a second over all of them
+
+** What was found out
+- *The permission is needed.* Without =android.permission.INTERNET= the log has "nothing listens for SLY: Socket error
+  in "socket": EPERM", for a socket of the telephone's own too. An app made with SBCL and =debuggable= gets it by
+  itself; the manifests of the other three have no permission at all
+- *Android's C library is not that of Linux here.* =struct addrinfo= has two of its members the other way around, so
+  =sb-bsd-sockets:get-host-by-name= faults at address 4, and Slynk calls it even for "127.0.0.1". =numbered-host= in
+  =serve.lisp= answers for that one call. A program of one's own cannot look names up with =sb-bsd-sockets= on Android
+- *In the background the server answers:* asked 4 and 24 seconds after the home key. Longer was not tried
+- *Source:* the core remembers =/build/source/...=, where it was made. =sly-filename-translations= puts that right
+  for =M-.=, which then opened =src/shapes.lisp= at =draw-rectangle=; the guide has the three lines. icicl has no such
+  thing, and shows only what is on the desk under the same name
+- *The name:* icicl calls it "app_process64, SBCL 2.6.9, process 2732". That is Android's own program, which every app
+  runs in
+- *Slynk's debugger everywhere* (=slynk:*global-debugger*=) stays when SLY has gone, and an error in a thread then ends
+  the program at a prompt that nobody sees. It is off; =debug-or-end-thread= chooses each time
+
+** The check, which is not what was asked for to the letter
+A core made with =:callable-exports= has no top level. =sbcl --core= on the desk, with SDL standing in for =libmain.so=,
+runs its start hook, fails after that, and never reads =--eval=. So nothing on the desk asks the core what packages it
+has. Instead
+=image.lisp= looks at the moment it saves: a core that is not to be debugged *is not made* if SLYNK or SB-SPROF is in it.
+That holds for every app, not only for the examples; the price is that a program cannot have the profiler in it for
+itself without being debuggable. The =android= check in =flake.nix= makes the core of the plain examples, sees that
+=tests/profiled=, a program that depends on =sb-sprof=, is refused with "The package SB-SPROF is in this program, which
+is not made with debuggable = true", and reads the four manifests. It needs none of Google's tools. It was seen to fail
+when given the manifest of the debuggable app as a plain one.
+
+On the emulator the plain app, installed over the other, has no port (=nc=: connection refused), answers no broadcast,
+and =run-as= says "package not debuggable".
+
+** Left to decide
+- Whether a debuggable app says so on the screen, or has another id. Once installed, nothing tells the two apart now
+  but what they answer. Another title, as "raclette (debug)", would be a line in =android.nix=; another id lets both be
+  installed, and gives them separate files
+- Any other app on the same telephone can connect to the port while the program runs. That is so for every server on
+  127.0.0.1 on Android; the guide says it
+
+* Clarification reminder
+If the design, acceptance criteria, or repository reality is ambiguous, stop and ask the user for clarification before coding.
+
+* References
+- [[file:../nix/android.nix][nix/android.nix]], [[file:../android/image.lisp][android/image.lisp]], [[file:../android/program.lisp][android/program.lisp]], [[file:../nix/sbcl-android.nix][nix/sbcl-android.nix]]
+- [[file:../android/java/org/raclette/RacletteActivity.java][RacletteActivity.java]], where the broadcast is listened for
+- icicl: =backlog/006-samples-on-a-chosen-port.org=, and "On another machine" in its =docs/guide.md=

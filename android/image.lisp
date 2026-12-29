@@ -2,8 +2,10 @@
 ;;;; that android/raclette.c starts on a telephone, for nix/android.nix. That SBCL is made for
 ;;;; Linux on the processor of the telephone, and runs here in an emulator if ours is another.
 ;;;;
-;;;;   sbcl --script android/image.lisp -- CORE ASD SYSTEM [ASD SYSTEM]...
+;;;;   sbcl --script android/image.lisp -- CORE KIND ASD SYSTEM [ASD SYSTEM]...
 ;;;;
+;;;; KIND is debuggable for a core that SLY and a profiler may come into. Any other is not made at all
+;;;; if the program has in it what lets them in, so that a core says truly which of the two it is.
 ;;;; Run it twice, first with - as the CORE, which only compiles. What the compiler leaves behind
 ;;;; would make the core, and the memory it takes on the telephone, several times as large.
 
@@ -24,7 +26,13 @@
 ;; Garbage is collected often, so that little is spread over the memory that is saved.
 (setf (sb-ext:bytes-consed-between-gcs) (* 4 1024 1024))
 
-(destructuring-bind (core &rest systems) (rest (member "--" sb-ext:*posix-argv* :test #'string=))
+(defparameter *for-debugging*
+  '("sb-sprof" "slynk" "slynk/arglists" "slynk/fancy-inspector" "slynk/package-fu" "slynk/mrepl" "slynk/trace-dialog"
+    "slynk/profiler" "slynk/stickers" "slynk/indentation" "slynk/retro")
+  "What a core that may be debugged has besides the program: the profiler of SBCL, which icicl uses, and the
+server of SLY with all that SLY has it load when it connects, which has no files to load on a telephone.")
+
+(destructuring-bind (core kind &rest systems) (rest (member "--" sb-ext:*posix-argv* :test #'string=))
   (loop for (asd) on systems by #'cddr do (asdf:load-asd (truename asd)))
   (asdf:initialize-source-registry)
   ;; Other libraries have not heard of :ANDROID, or mean another Lisp by it, so it comes after them.
@@ -33,6 +41,12 @@
   (asdf:load-system "raclette")
   (load (compile-file "android/program.lisp"))
   (loop for (nil system) on systems by #'cddr do (asdf:load-system system))
+  (if (equal kind "debuggable")
+      (progn (mapc #'asdf:load-system *for-debugging*)
+             (load (compile-file "android/serve.lisp")))
+      (dolist (name '("SLYNK" "SB-SPROF"))
+        (when (find-package name)
+          (error "The package ~A is in this program, which is not made with debuggable = true." name))))
   (when (equal core "-") (sb-ext:exit))
 
   ;; On the telephone the program begins in the directory that its files are in, so they are

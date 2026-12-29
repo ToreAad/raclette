@@ -165,9 +165,10 @@ static int run_lisp(char *name) {
 
 #endif
 
-/* main function, directory of the program, directory for its data */
+/* main function, directory of the program, directory for its data, and the port for SLY if it may be debugged */
 int main(int argc, char **argv) {
   if (argc < 4) { raclette_log("error: too few arguments"); return 1; }
+  if (argc > 4) setenv("RACLETTE_SLYNK_PORT", argv[4], 1);
   chdir(argv[2]);
   setenv("HOME", argv[3], 1);
   setenv("RACLETTE_DATA", argv[3], 1);

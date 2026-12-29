@@ -111,7 +111,8 @@ while the APK is made: what its files do when they are loaded, they do on your c
 
 ## Finding mistakes
 
-An error cannot be put right on a telephone: it is shown, and ends the program. Android's log has it too:
+An error cannot be put right on a telephone: it is shown, and ends the program, unless [SLY is connected](#from-sly).
+Android's log has it too:
 
 ```sh
 adb logcat -s raclette raclette.out
@@ -121,20 +122,81 @@ With SBCL, `raclette.out` is what the program prints. An error in a thread that 
 in the log.
 
 Try it on the desktop first, with `(setf ui:*style* (append ui:*touch-sizes* ui:*dark-style*))` and a window of 400 by 800.
-A program made with `debuggable = true` also evaluates Lisp while it runs, which can redefine its functions:
-
-```sh
-just android-evaluate '(raclette:window-width)'
-just android-evaluate '(defun garden::color () raclette:+red+)' org.example.garden
-```
-
-Only somebody with a cable, and the telephone unlocked for developers, can do that; still, do not give such a program away.
 
 Without a telephone, `nix build .#android-sdk` has Google's emulator. It needs `/dev/kvm` and working OpenGL. On a system
 that is not NixOS it does not find the drivers by itself; let `VK_DRIVER_FILES`, `__EGL_VENDOR_LIBRARY_FILENAMES`,
 `LIBGL_DRIVERS_PATH` and `LD_LIBRARY_PATH` say where those of Mesa from nixpkgs are, and give it `-gpu host`. Its image must be
 for x86-64. With SBCL the APK must have that part too, as it has if you do not set `abis`: the emulator also translates
 programs for ARM, but makes mistakes that SBCL does not survive.
+
+## A program that can be changed while it runs
+
+`debuggable = true` in `androidApp` makes a program that takes Lisp while it runs, which can redefine its functions.
+`just android-install` makes the examples so.
+
+```sh
+just android-evaluate '(raclette:window-width)'
+just android-evaluate '(defun garden::color () raclette:+red+)' org.example.garden
+```
+
+**Such a program is not for others to have.** It runs whatever it is sent. Its file is called `garden-debug.apk`, so that
+it is not taken for the other, and `signed = false`, which is how a program is made for others, is refused together with
+it. A program made without `debuggable` has none of this in it, and cannot be made to listen.
+
+### From SLY
+
+With SBCL such a program has the server of [SLY](https://github.com/joaotavora/sly) in it as well. It listens on port 4005
+of the telephone itself, which `adb` brings to your desk:
+
+```sh
+just android-install sbcl
+just android-connect       # adb forward tcp:4005 tcp:4005, and adb reverse tcp:4015 tcp:4015 for the profiler below
+```
+
+Then `M-x sly-connect`, with `127.0.0.1` and `4005`. The server is that of nixpkgs; a SLY of another version asks whether
+to go on, and may. From there on it is as on the desktop:
+
+- `C-c C-c` on a function is seen in the next frame. `C-c C-k` is not for this: it has the telephone read the file, which
+  is on your desk.
+- `(rl:call-in-window (lambda () ...))` at the REPL does in a frame what the REPL's own thread may not, such as asking for
+  the size of the window.
+- While SLY is connected an error comes up in its debugger and ends nothing. For one in a frame there are the restarts
+  `RETRY-FRAME` and `SKIP-FRAME`: put the function right with `C-c C-c`, and take one. When nobody is connected an error
+  ends the program, or the thread, as it does in any app.
+- The server answers when another program has the screen, too.
+- `M-.` looks for a file where it was when the APK was made: your program in `/build/source/garden/`, raclette in
+  `/build/source/src/`, and the libraries in `/nix/store`, where they still are. Tell SLY where yours is on the desk:
+
+  ```elisp
+  (push (list "^localhost$" #'identity
+              (lambda (file) (replace-regexp-in-string "\\`/build/source/garden/" "~/src/garden/" file)))
+        sly-filename-translations)
+  ```
+
+A socket needs `android.permission.INTERNET`, also one that only this telephone can reach, so a program made with
+`debuggable = true` and SBCL asks for that, and no other does unless you write it. The port is not open to the network.
+**It is open to every other app on the same telephone**, though, for as long as the program runs.
+
+For another port, start the program with it, and connect with the same:
+
+```sh
+adb shell am start -n org.example.garden/org.raclette.RacletteActivity --ei slynk 4006
+just android-connect 4006
+```
+
+### With a profiler
+
+The profiler of SBCL is in such a program too, so [icicl](https://github.com/ToreAad/icicl) can show where it spends its
+time and what it allocates, while you use it. It connects through the port of SLY, and has the samples sent back to a
+port on the desk, which `just android-connect` has taken to the telephone:
+
+```sh
+icicl --samples-port 4015      # and give it port 4005
+```
+
+Allocation, processor time and elapsed time all work in the emulator. It calls the program `app_process64`, which is the program of Android
+that every app runs in. It shows the source of a function only if the file is on the desk where the telephone says it is,
+which is so for what you have compiled from SLY, and for the libraries.
 
 ## Speed
 

@@ -1,26 +1,34 @@
 (in-package #:raclette)
 
 ;;; How android/raclette.c begins a program, and what becomes of an error in it. Nobody
-;;; could answer a debugger on a telephone, so an error ends the program, and is shown.
+;;; could answer a debugger on a telephone, so an error ends the program, and is shown:
+;;; unless SLY is connected to it, which only a program made with debuggable = true lets in.
 
 #+ecl (ffi:clines "#include \"android/raclette.h\"")
 
 (define-foreign (raclette-log "raclette_log" find-sdl-function) :void (text :string))
 (define-foreign (raclette-show-error "raclette_show_error" find-sdl-function) :void (text :string))
 
+(defun debugged-p ()
+  "True while SLY is connected, so that there is somebody to answer a debugger."
+  (let ((connections (and (find-package "SLYNK") (find-symbol "*CONNECTIONS*" "SLYNK"))))
+    (and connections (symbol-value connections) t)))
+
 (defun start-program (name)
   "Call the function NAME, written as in PACKAGE:MAIN, which should call RUN."
-  (handler-case
-      (let ((colon (position #\: name)))
-        (funcall (or (find-symbol (string-upcase (subseq name (1+ (position #\: name :from-end t))))
-                                  (string-upcase (subseq name 0 colon)))
-                     (error "There is no ~A." name)))
-        t)
-    (serious-condition (condition) ; to run out of memory or stack is not an ERROR
-      (let ((text (or (ignore-errors (princ-to-string condition)) (string (type-of condition)))))
+  (let ((failed (block program
+                  (handler-bind ((serious-condition ; to run out of memory or stack is not an ERROR
+                                   (lambda (condition) (unless (debugged-p) (return-from program condition)))))
+                    (let ((colon (position #\: name)))
+                      (funcall (or (find-symbol (string-upcase (subseq name (1+ (position #\: name :from-end t))))
+                                                (string-upcase (subseq name 0 colon)))
+                                   (error "There is no ~A." name)))
+                      nil)))))
+    (when failed
+      (let ((text (or (ignore-errors (princ-to-string failed)) (string (type-of failed)))))
         (raclette-log (format nil "error: ~A" text))
-        (raclette-show-error text))
-      nil)))
+        (raclette-show-error text)))
+    (not failed)))
 
 (defun run-text (pointer)
   "Evaluate the Lisp at POINTER, which this frees, and write what came out to Android's log. It comes from
@@ -35,15 +43,17 @@
 ;;; variable raclette_start, which it finds only once the library of the app is open.
 
 #+sbcl
+(defun end-thread (condition hook)
+  "What SBCL calls in place of its debugger, in a thread that the program made: START-PROGRAM sees to its own."
+  (declare (ignore hook))
+  (raclette-log (format nil "error in ~A: ~A" (sb-thread:thread-name sb-thread:*current-thread*) condition))
+  (sb-thread:abort-thread))
+
+#+sbcl
 (defun prepare-sbcl ()
   (open-sdl)
   (uiop:call-image-restore-hook)
-  ;; For threads that the program makes: START-PROGRAM sees to its own.
-  (setf sb-ext:*invoke-debugger-hook*
-        (lambda (condition hook)
-          (declare (ignore hook))
-          (raclette-log (format nil "error in ~A: ~A" (sb-thread:thread-name sb-thread:*current-thread*) condition))
-          (sb-thread:abort-thread))))
+  (setf sb-ext:*invoke-debugger-hook* 'end-thread))
 
 #+sbcl
 (defun guard-stack ()
@@ -60,4 +70,6 @@ in threads that it has made itself."
 (sb-alien:define-alien-callable raclette-start sb-alien:int ((name sb-alien:c-string))
   "What raclette.c calls then."
   (guard-stack)
+  ;; Only a core that was made to be debugged has it: see serve.lisp.
+  (when (fboundp 'serve-sly) (funcall 'serve-sly))
   (if (start-program name) 0 1))

@@ -199,6 +199,18 @@ SBCL, and its name, since a core starts only on its own runtime.
   know the thread that calls it. SBCL does not guard the stack of a thread that it did not make: `guard-stack` does.
 - **Functions in C are found by name in `libmain.so`**, which SDL and OpenGL are linked to. Android looks only in the
   library that asks and what that needs, so the runtime is told which to ask.
+- **A core that may be debugged is another core.** `image.lisp` is told which of the two it makes. For `debuggable = true`
+  it loads Slynk with all that SLY has it load, `sb-sprof`, and `android/serve.lisp`. Otherwise it makes no core at all if
+  the program has brought SLYNK or SB-SPROF itself, so that no app has them without saying so: the `android` check in
+  `flake.nix` has a program that is refused. The look is taken when the core is saved, since a core made for a library
+  has no top level, and `sbcl --core` cannot start it on the desk. `serve-sly` listens only if `RacletteActivity` gave
+  it a port, which it does when Android too says that the app is debuggable.
+- **Slynk does not get its debugger everywhere.** It would leave it there when SLY has gone, and then an error in any
+  thread would end the program at a prompt that nobody sees. `debug-or-end-thread` asks `debugged-p` each time, and so
+  does `start-program` before it ends the program for an error.
+- **Android's C library keeps what it finds of a host in another order** than that of Linux, which this SBCL reads.
+  `sb-bsd-sockets:get-host-by-name` therefore fails for every name. Slynk looks its own address up, so `numbered-host`
+  answers in its place for that one call. A program that needs names must find another way.
 - **Two mistakes of SBCL 2.6.9** are put right in `image.lisp`, where they are described. When nixpkgs has another version, see if
   they are still needed, and if the changes in `sbcl-android.nix` still apply; it fails if one does not.
 

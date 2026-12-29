@@ -41,8 +41,15 @@ public class RacletteActivity extends SDLActivity {
     protected String[] getArguments() {
         File data = new File(getFilesDir(), "data");
         data.mkdirs();
-        return new String[] { mainFunction(), programDirectory().getPath(), data.getPath() + "/" };
+        String[] usual = { mainFunction(), programDirectory().getPath(), data.getPath() + "/" };
+        if (!debuggable()) return usual;
+        // The port for SLY, which only a program made to be debugged listens on: see android/serve.lisp.
+        // Another can be given when it is started: adb shell am start -n ... --ei slynk 4006
+        String port = String.valueOf(getIntent().getIntExtra("slynk", 4005));
+        return new String[] { usual[0], usual[1], usual[2], port };
     }
+
+    private boolean debuggable() { return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0; }
 
     private String mainFunction() {
         try {
@@ -61,7 +68,7 @@ public class RacletteActivity extends SDLActivity {
             throw new IllegalStateException("The files of the program could not be unpacked", e);
         }
         super.onCreate(state);
-        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) listen();
+        if (debuggable()) listen();
     }
 
     @Override

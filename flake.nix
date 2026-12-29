@@ -152,6 +152,28 @@
             ${self.packages.${system}.examples}/bin/raclette-examples widgets 2
             touch $out
           '';
+        } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          # An app that was not asked to be debuggable lets nobody in. Its core is made only if neither Slynk nor
+          # the profiler is in it, which a program that has the profiler shows; and it asks for no permission.
+          # One that SLY may come into asks for the one that it needs. None of this needs Google's tools.
+          android =
+            let
+              apps = self.packages.${system};
+              refused = pkgs.testers.testBuildFailure
+                ((androidApp { name = "profiled"; system = "profiled"; src = ./tests/profiled; lisp = "sbcl"; }).core "x86_64");
+            in
+            pkgs.runCommand "raclette-android-check" { } ''
+              test -s ${apps.android-sbcl.core "x86_64"}
+              grep -F 'The package SB-SPROF is in this program' ${refused}/testBuildFailure.log
+              # "! grep" would not end this, whatever it found.
+              if grep uses-permission ${apps.android.manifest} ${apps.android-debug.manifest} ${apps.android-sbcl.manifest}; then
+                exit 1
+              fi
+              grep -q 'android:debuggable="false"' ${apps.android-sbcl.manifest}
+              test "$(grep -c uses-permission ${apps.android-sbcl-debug.manifest})" = 1
+              grep -q 'uses-permission android:name="android.permission.INTERNET"' ${apps.android-sbcl-debug.manifest}
+              touch $out
+            '';
         });
     };
 }

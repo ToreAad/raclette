@@ -27,13 +27,16 @@
 , permissions ? [ ]
   # Telephones have arm64-v8a; the emulator on a PC has x86_64.
 , abis ? [ "arm64-v8a" "x86_64" ]
-  # Lets "just android-evaluate" run Lisp in it. Not for others to have.
+  # Lets "just android-evaluate" run Lisp in it, and with SBCL lets SLY and a profiler in over the cable:
+  # see docs/android.md. Not for others to have, so its file is called NAME-debug.apk.
 , debuggable ? false
   # Signed with a key that everybody has, to try it. False leaves that to you.
 , signed ? true
 }:
 assert pkgs.lib.assertOneOf "lisp" lisp [ "ecl" "sbcl" ];
 assert pkgs.lib.assertMsg (lisp == "sbcl" || libraries pkgs.sbclPackages == [ ]) "libraries are only for lisp = \"sbcl\"";
+assert pkgs.lib.assertMsg (signed || !debuggable)
+  "debuggable = true makes a program that runs whatever Lisp it is sent, and signed = false one to sign and give to others: not both";
 let
   inherit (pkgs) lib stdenv callPackage ecl jdk17_headless zip;
   api = 24;
@@ -43,6 +46,10 @@ let
   jar = "${root}/platforms/android-${toString target}/android.jar";
   ndkRoot = "${root}/ndk/28.2.13676358";
   ndk = "${ndkRoot}/toolchains/llvm/prebuilt/linux-x86_64";
+  # Slynk for SLY, and the profiler of SBCL: only in a core that was asked to be debuggable.
+  served = debuggable && lisp == "sbcl";
+  allowed = lib.unique (permissions ++ lib.optional served "android.permission.INTERNET");
+  apk = "${name}${lib.optionalString debuggable "-debug"}.apk";
   directory = lib.head (lib.splitString "/" system);
   systems = if system == null then "raclette.asd raclette/examples" else "${directory}/${directory}.asd ${system}";
 
@@ -111,7 +118,8 @@ let
   # Their source, since what nixpkgs has compiled is for another processor.
   lispLibraries = map (p: p.key) (builtins.genericClosure {
     startSet = map (p: { key = p.src.outPath; inherit p; })
-      ((ps: [ ps.cffi ps.trivial-garbage ps.bordeaux-threads ]) pkgs.sbclPackages ++ libraries pkgs.sbclPackages);
+      ((ps: [ ps.cffi ps.trivial-garbage ps.bordeaux-threads ] ++ lib.optional served ps.slynk) pkgs.sbclPackages
+       ++ libraries pkgs.sbclPackages);
     operator = { p, ... }: map (p: { key = p.src.outPath; inherit p; }) p.lispLibs;
   });
   core = abi: pkgs.runCommand "${name}-${abi}.core" { } ''
@@ -122,8 +130,19 @@ let
     ${withProgram}
     export CL_SOURCE_REGISTRY="$PWD//:${lib.concatMapStringsSep ":" (l: "${l}//") lispLibraries}"
     for core in - $out; do
-      ${runSbcl abi} --script android/image.lisp -- $core raclette.asd raclette ${systems}
+      ${runSbcl abi} --script android/image.lisp -- $core ${if served then "debuggable" else "closed"} \
+        raclette.asd raclette ${systems}
     done
+  '';
+
+  manifest = pkgs.runCommand "${name}-AndroidManifest.xml" { } ''
+    substitute ${../android/AndroidManifest.xml} $out \
+      --subst-var-by id ${lib.escapeShellArg id} --subst-var-by main ${lib.escapeShellArg main} \
+      --subst-var-by title ${lib.escapeShellArg (lib.escapeXML title)} \
+      --subst-var-by version ${lib.escapeShellArg version} --subst-var-by versionCode ${toString versionCode} \
+      --subst-var-by minimum ${toString api} --subst-var-by target ${toString target} \
+      --subst-var-by debuggable ${lib.boolToString debuggable} \
+      --subst-var-by permissions ${lib.escapeShellArg (lib.concatMapStrings (p: ''<uses-permission android:name="${p}" />'') allowed)}
   '';
 in
 stdenv.mkDerivation {
@@ -137,17 +156,9 @@ stdenv.mkDerivation {
     export HOME=$TMPDIR
     ${withProgram}
 
-    substitute android/AndroidManifest.xml AndroidManifest.xml \
-      --subst-var-by id ${lib.escapeShellArg id} --subst-var-by main ${lib.escapeShellArg main} \
-      --subst-var-by title ${lib.escapeShellArg (lib.escapeXML title)} \
-      --subst-var-by version ${lib.escapeShellArg version} --subst-var-by versionCode ${toString versionCode} \
-      --subst-var-by minimum ${toString api} --subst-var-by target ${toString target} \
-      --subst-var-by debuggable ${lib.boolToString debuggable} \
-      --subst-var-by permissions ${lib.escapeShellArg (lib.concatMapStrings (p: ''<uses-permission android:name="${p}" />'') permissions)}
-
     mkdir -p apk/lib apk/assets/program classes
     ${tools}/aapt2 compile --dir ${resources} -o resources.zip
-    ${tools}/aapt2 link -I ${jar} --manifest AndroidManifest.xml -o linked.apk resources.zip
+    ${tools}/aapt2 link -I ${jar} --manifest ${manifest} -o linked.apk resources.zip
     (cd apk && ${jdk17_headless}/bin/jar xf ../linked.apk)
 
     # SDL's Java, whose thread for main has too small a stack for Lisp, and raclette's.
@@ -190,18 +201,19 @@ stdenv.mkDerivation {
     # they are not compressed.
     find apk -exec touch -h -d @315619200 {} +
     (cd apk && find . -type f | LC_ALL=C sort | sed 's|^\./||' | zip -X -q -n .so:.arsc:.core -@ ../unaligned.apk)
-    ${tools}/zipalign -P 16 4 unaligned.apk ${name}.apk
+    ${tools}/zipalign -P 16 4 unaligned.apk ${apk}
     ${lib.optionalString signed ''
-      ${tools}/apksigner sign --ks android/debug.keystore --ks-pass pass:android --v4-signing-enabled false ${name}.apk
-      ${tools}/apksigner verify ${name}.apk
+      ${tools}/apksigner sign --ks android/debug.keystore --ks-pass pass:android --v4-signing-enabled false ${apk}
+      ${tools}/apksigner verify ${apk}
     ''}
     runHook postBuild
   '';
 
-  installPhase = "install -D ${name}.apk $out/${name}.apk";
+  installPhase = "install -D ${apk} $out/${apk}";
   dontFixup = true;
 
-  passthru = { inherit id; };
+  # The manifest, and with SBCL the core for a processor, are what a check can read without Google's tools.
+  passthru = { inherit id apk manifest; } // lib.optionalAttrs (lisp == "sbcl") { inherit core; };
   meta = {
     description = "${title} for Android";
     # raclette is MIT and SDL zlib. ECL and GMP, or SBCL, TLSF and Zstandard, are linked in.

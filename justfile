@@ -37,8 +37,13 @@ android lisp="ecl":
 # Install the examples on a telephone, made so that android-evaluate works, and open them
 android-install lisp="ecl":
     nix build .#{{ if lisp == "sbcl" { "android-sbcl-debug" } else { "android-debug" } }} -o result-android
-    nix shell nixpkgs#android-tools -c adb install -r result-android/raclette-examples.apk
+    nix shell nixpkgs#android-tools -c adb install -r result-android/raclette-examples-debug.apk
     nix shell nixpkgs#android-tools -c adb shell am start -n org.raclette.examples/org.raclette.RacletteActivity
+
+# Bring the port of SLY in a program on the telephone to the desk, and take the one for icicl's samples to it
+android-connect port="4005" samples="4015":
+    nix shell nixpkgs#android-tools -c adb forward tcp:{{port}} tcp:{{port}}
+    nix shell nixpkgs#android-tools -c adb reverse tcp:{{samples}} tcp:{{samples}}
 
 # Evaluate Lisp in the program that is open on the telephone, e.g. just android-evaluate '(raclette:fps)'
 android-evaluate lisp id="org.raclette.examples":

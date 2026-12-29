@@ -9,7 +9,7 @@ before changing anything inside it, and keep it in step with the code.
   `raclette.ui`, `src/layout.lisp` is `raclette.layout`.
 - `examples/`: one file, one package, one program, with `frame` and `main`.
 - `docs/`: guides, and `reference.md`, which is generated. `docs/images/` is generated too.
-- `tests/`: FiveAM tests, and `gl.lisp`, which compares the two renderers.
+- `tests/`: FiveAM tests, `gl.lisp`, which compares the two renderers, and `profiled/`, a program that must not become an app.
 - `reference/`: the C libraries, not in git; `just references` downloads them. They are for reading.
 - `backlog/`: one org file for each piece of work, indexed in `backlog/README.org`.
 - `web/`: what makes a web page of a program: see `docs/web.md`. `window.lisp` stands in for `sdl.lisp`.
