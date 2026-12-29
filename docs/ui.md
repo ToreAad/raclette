@@ -67,7 +67,8 @@ A window is known by its title. If the title changes, give it an `:id` that does
 Where the user put a window is remembered for as long as the program runs, also while the window is not there,
 if it is known by something that can be written down: a string, a number, a symbol, or a list of them. The `:id`
 may also be an object of your own. Such a window is forgotten some seconds after it was last shown, so that the
-object is not kept alive by it.
+object is not kept alive by it. `reset-ui` forgets all of it at once, as when a program begins anew, and
+`focus-window` puts a window in front by its name.
 
 When a click belongs to the user interface, your program should leave it alone.
 `wants-mouse-p` and `wants-keyboard-p` say so.
@@ -99,8 +100,15 @@ button), `item-active-p`, `item-entered-p` (Return was pressed) and `item-rectan
     (when (ui:item-entered-p) (print *query*))
     (ui:with-disabled ((string= *query* ""))
       (ui:button "Find" :primary t))
-    (ui:hint "Return does the same")))
+    (ui:hint "Return does the same")
+    (ui:text "~D letters" (length *query*))
+    (when (ui:item-hovered-p)
+      (ui:tooltip ()                                ; any widgets, beside the mouse
+        (ui:text "Of at most 40:")
+        (ui:progress-bar (/ (length *query*) 40) :width 120)))))
 ```
+
+`tooltip` is what `hint` is made of: it shows the widgets in it beside the mouse, in the frames where it is called.
 
 Double-click a slider or a drag to type a number. Text is edited as elsewhere: words
 with Ctrl and the arrows, Ctrl+Z and Ctrl+Y, the clipboard, a double click for a word.
@@ -169,6 +177,10 @@ Widgets go below each other. `same-line` puts the next beside the last:
     (ui:same-line)
     (ui:button "Beside both")
     (ui:button "As wide as the window" :width :fill)
+    (ui:spacing)                                   ; a little air, or (ui:spacing 20) for more
+    (ui:gap 60 20)                                 ; the room of a widget, with nothing in it
+    (ui:same-line)
+    (ui:text "60 from the left")
     (ui:child ("scrolls" :height -30)              ; all the height but 30
       (dotimes (i 40) (ui:text "Line ~D" i)))
     (ui:text "Below it")))
@@ -176,10 +188,28 @@ Widgets go below each other. `same-line` puts the next beside the last:
 
 A `:width` or `:height` is a number, `:fill`, or a negative number: all the room but so
 much. `with-width` sets the width for many fields at once. `available-width` and
-`available-height` say how much room there is.
+`available-height` say how much room there is, and `text-height` and `field-height` how high a line of text and
+a button are in the style of the moment.
 
 `child` is a part of a window that scrolls by itself. `:stick t` keeps it at its end
-while lines are added, as a log should.
+while lines are added, as a log should. The program scrolls a window or a child from inside it: `scroll-to-here` so
+that the last widget is seen, and `scroll-to` to so far from the top.
+
+```lisp
+(defvar *wanted* nil "The line to show, when one was asked for.")
+
+(ui:with-ui ()
+  (ui:window ("Lines" :width 240 :height 220)
+    (when (ui:button "Line 150") (setf *wanted* 150))
+    (ui:same-line)
+    (when (ui:button "The top") (setf *wanted* :top))
+    (ui:child ("lines" :height :fill)
+      (when (eq *wanted* :top) (ui:scroll-to 0))
+      (dotimes (i 200)
+        (ui:text "Line ~D" i)
+        (when (eql i *wanted*) (ui:scroll-to-here)))   ; in the middle; :at 0 is the top
+      (setf *wanted* nil))))
+```
 
 ## Trees, tabs and long lists
 
@@ -253,6 +283,9 @@ sort for you: it puts `(column . :up)` or `(column . :down)` in the place after 
   (when (ui:shortcut-p "Ctrl+S") (print :save))      ; the menu only shows it
 
   (ui:window ("Popups" :x 40 :y 80)
+    (ui:menu-bar ()                                  ; the same, for one window
+      (ui:menu ("Edit")
+        (ui:menu-item "Undo" :shortcut "Ctrl+Z")))
     (ui:button "Press my right button")
     (ui:context-menu ()
       (ui:menu-item "Cut")
@@ -265,7 +298,9 @@ sort for you: it puts `(column . :up)` or `(column . :down)` in the place after 
       (when (ui:button "Keep") (ui:close-popup)))))
 ```
 
-A popup is opened by name once, and then shown for as long as it is open. `popup` is
+`main-menu-bar` is along the top of everything, and `menu-bar` is the first thing in a window.
+
+A popup is opened by name once, and then shown for as long as it is open, which `popup-open-p` tells. `popup` is
 the plain one, which a click elsewhere closes; `modal` waits for an answer.
 
 ## Drag and drop

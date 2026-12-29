@@ -90,7 +90,7 @@ have an answer before it can go on, `frames-until` draws other frames until ther
 (defun sure-p ()
   (eq :yes (rl:frames-until (lambda ()
                               (rl:clear rl:+dark-blue+)
-                              (rl:draw-text "Sure? Y or N" 20 20)
+                              (rl:draw-text "Sure? Y or N" 20 20 rl:+white+)
                               (cond ((rl:key-pressed-p :y) :yes)
                                     ((rl:key-pressed-p :n) :no))))))
 ```

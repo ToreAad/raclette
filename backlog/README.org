@@ -53,7 +53,7 @@ works, and =AGENTS.md= how to work on it.
 |------+--------+-------|
 | [[file:010-documentation.org][010]] | DONE | Guides and a reference |
 | [[file:011-examples.org][011]] | DONE | Examples |
-| [[file:040-review-tests-demo-documentation.org][040]] | TODO | What a review found: tests, the demo and the guides |
+| [[file:040-review-tests-demo-documentation.org][040]] | DONE | What a review found: tests, the demo and the guides |
 
 * Platforms and shipping
 | Item | Status | Title |

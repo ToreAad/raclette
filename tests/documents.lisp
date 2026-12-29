@@ -23,11 +23,13 @@
   (and (consp form) (symbolp (first form)) (or (eq (first form) 'in-package) (eql 0 (search "DEF" (symbol-name (first form)))))))
 
 (defun compile-strictly (forms)
-  "A function that runs FORMS. A warning or an unknown function is an error."
+  "A function that runs FORMS. A warning is an error, and so is a function that is unknown or
+called with arguments it does not take, of which SBCL warns only as of style."
   (let ((complaints '()))
     (let ((function (handler-bind ((warning (lambda (warning)
                                               (when (or (not (typep warning 'style-warning))
-                                                        (search "undefined" (princ-to-string warning)))
+                                                        (loop for sign in '("undefined" "is called with" "known argument keyword")
+                                                              thereis (search sign (princ-to-string warning))))
                                                 (push (princ-to-string warning) complaints))
                                               (muffle-warning warning))))
                       (let ((*error-output* (make-broadcast-stream)))

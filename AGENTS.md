@@ -43,7 +43,7 @@ look at the pictures.
 ## Tests and documentation
 
 - A new widget goes in `src/ui/demo.lisp` and in `docs/ui.md`, and gets a test that uses it with
-  the mouse or keyboard.
+  the mouse or keyboard. Two tests fail if it is missing from the first two.
 - Blocks marked `lisp` in the documentation are compiled and run by the tests. Mark a block
   `common-lisp` only if it needs a file or a real window.
 - What needs a graphics card is tested in `tests/gl.lisp`, headless in `nix flake check`.

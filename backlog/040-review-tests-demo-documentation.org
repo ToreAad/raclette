@@ -1,6 +1,6 @@
 #+TITLE: 040 What a review found: tests, the demo and the guides
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DONE
 :EPIC: Documentation and examples
 :DEPENDS: 007 010 011
 :CREATED: 2026-12-28
@@ -37,3 +37,50 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 * References
 - [[file:../AGENTS.md][AGENTS.md]], "Tests and documentation"
 - [[file:../src/ui/demo.lisp][src/ui/demo.lisp]], [[file:../docs/ui.md][docs/ui.md]], [[file:../tests/tests.lisp][tests/tests.lisp]]
+
+* Results
+Done on 2026-12-29. 10 new tests, 213 checks, in the suite =interface=.
+
+** The demo
+- =src/ui/demo.lisp= has what it lacked: =heading=, =value-text= and =small-button= under Text; =arrow-button=, =image=,
+  =image-button=, =tooltip= and =invisible-button=, which is drawn as a switch, under Buttons and choices (=demo-pictures=);
+  =color-picker= beside the fields for colours; and a table of a hundred thousand rows with =do-visible-rows=.
+  =main-menu-bar= is along the top of everything, so the demo has it only when "A bar for the whole window" is chosen in
+  its menu Style, and the bar has an item that takes it away again
+- =every-widget-is-in-the-demo= reads the source of the demo and fails for each function or macro that =raclette.ui=
+  exports and the demo does not use, but for those in =*not-widgets*=: what says where widgets go, what asks about them,
+  and the dock. With the demo as it was, 14 of its 66 checks fail
+- =docs/images/widgets.png= shows the new heading, small button, value, arrows, image, switch
+
+** The guide
+- =docs/ui.md= has =tooltip=, =spacing=, =gap=, =menu-bar=, =scroll-to= and =scroll-to-here=, each in a block that is run. It
+  did not name =reset-ui=, =focus-window=, =popup-open-p=, =text-height= or =field-height= either, which the review had not
+  seen; it does now
+- =the-guide-names-all-that-is-exported= fails for each name that =raclette.ui= exports and =docs/ui.md= does not have.
+  With the guide as it was, 10 of 101 fail
+- =docs/drawing.md=: =draw-text= in =sure-p= has its colour. =compile-strictly= in =tests/documents.lisp= now takes as
+  errors the warnings that SBCL gives only as of style when a function is called with arguments it does not take, or
+  a key it does not know. With the line as it was the test says "Block 5 of drawing.md: The function RL:DRAW-TEXT is
+  called with three arguments, but wants at least four"
+
+** Tests that use the widgets
+- =small-things-answer-a-click=: =link=, =small-button=, =arrow-button=, =image-button= and =invisible-button=, by the mouse
+  and by the keyboard, and what =invisible-button= says of the mouse
+- =several-lines-are-written=: =text-area=, with Return, the arrows, Home and End
+- =only-the-rows-in-view-are-made=: =do-visible-rows=, clicked, scrolled with the wheel and clicked again
+- =help-comes-beside-the-mouse=: =tooltip=, and =hint=, which waits and goes
+- =a-plot-shows-what-is-pointed-at=: =plot-bars= and =plot-lines=
+- =a-colour-is-picked-with-the-mouse=: the square and the bar of =color-picker=
+- =an-object-is-opened-and-changed-by-hand=: =inspect-object=, opened by a click and by the keyboard, and a number in it
+  changed
+- =the-demo-has-a-bar-for-the-whole-window=: =main-menu-bar= in the demo
+- =the-demo-needs-no-mouse= types a key in each frame (=type-text=), as do the new tests
+- =drag= had tests with the mouse already, from 037
+
+** Signals
+- =main= empties the columns, so the times are in order again the second time. Opened twice without a screen: before,
+  the second time had 2623 samples that were not in order; now 1287 that are
+
+** Checks
+- =just test=: 1277 of 1277; =just lint=: no errors; =just check= passes
+

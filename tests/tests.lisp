@@ -1198,7 +1198,7 @@ layout remember belongs to the window, so that is where to ask for it."
              (is (= 13 (now :count)))
              (keys :return)
              (key :a :left-ctrl)
-             (frames '((:text "77")))
+             (type-text "77")
              (keys :return)
              (is (= 77 (now :count)))
              (keys :right)
@@ -1209,12 +1209,12 @@ layout remember belongs to the window, so that is where to ask for it."
              ;; Fields and colours
              (open-section "Text fields and colours")
              (is (tab-to top "Text fields and colours" "Name"))
-             (frames '((:text "Grace")))
+             (type-text "Grace")
              (is (equal "Grace" (now :name)))
              (is (tab-to top "Text fields and colours" "Colour"))
              (keys :return)
              (key :a :left-ctrl)
-             (frames '((:text "102030")))
+             (type-text "102030")
              (is (= #x102030FF (now :color)))
              (keys :escape :escape)
              ;; Trees and tables
@@ -1571,6 +1571,243 @@ layout remember belongs to the window, so that is where to ask for it."
 (test the-demo-draws
   (with-frames (900 700) (ui:with-ui () (ui:demo))
     (finishes (frames () () ()))))
+
+;;; Every widget is in the demo, and is used here with the mouse or the keyboard
+
+(defparameter *not-widgets*
+  '(ui:with-ui ui:reset-ui ui:wants-mouse-p ui:wants-keyboard-p ui:with-style ui:style ui:focus-window ui:popup-open-p
+    ui:dock-space ui:dock-layout ui:save-layout ui:load-layout
+    ui:indent ui:group ui:with-width ui:gap ui:available-width ui:available-height ui:text-height ui:field-height
+    ui:scroll-to ui:scroll-to-here ui:shortcut-p ui:object-parts ui:with-id ui:remembered ui:make-id
+    ui:item-clicked-p ui:item-active-p ui:item-entered-p ui:demo)
+  "What raclette.ui exports that is not a widget: what says where widgets go, what asks about them, and the dock, which
+wants the whole window. The demo need not have these.")
+
+(test every-widget-is-in-the-demo
+  (let ((used (make-hash-table)) (*package* (find-package '#:raclette.ui)))
+    (labels ((note (form)
+               (cond ((consp form) (note (car form)) (note (cdr form)))
+                     ((symbolp form) (setf (gethash form used) t)))))
+      (with-open-file (in (asdf:system-relative-pathname "raclette" "src/ui/demo.lisp"))
+        (loop for form = (read in nil in) until (eq form in) do (note form))))
+    (do-external-symbols (symbol '#:raclette.ui)
+      (when (and (fboundp symbol) (not (member symbol *not-widgets*)))
+        (is (gethash symbol used) "~S is exported and is not in the demo." symbol)))))
+
+(test the-guide-names-all-that-is-exported
+  (let ((guide (uiop:read-file-string (asdf:system-relative-pathname "raclette" "docs/ui.md"))))
+    (do-external-symbols (symbol '#:raclette.ui)
+      (let ((name (string-downcase symbol)))
+        (is (loop for start = (search name guide) then (search name guide :start2 (1+ start))
+                  while start
+                  ;; DRAG is not named by DRAG-SOURCE.
+                  thereis (not (or (find (char guide (1- start)) "abcdefghijklmnopqrstuvwxyz-")
+                                   (find (char guide (+ start (length name))) "abcdefghijklmnopqrstuvwxyz-"))))
+            "docs/ui.md does not name ~A." name)))))
+
+(defun type-text (text)
+  "Type TEXT, a key in each frame, as a hand does."
+  (loop for char across text do (frames (list (list :text (string char))))))
+
+(test small-things-answer-a-click
+  (let ((clicked '()) (places '()) (room '()) (picture (rl:make-image 16 16 :color rl:+red+)))
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 10 :y 10 :width 300 :height 250)
+            (when (ui:link "link") (push :link clicked))
+            (where (getf places :link))
+            (when (ui:small-button "small") (push :small clicked))
+            (where (getf places :small))
+            (when (ui:arrow-button :up) (push :arrow clicked))
+            (where (getf places :arrow))
+            (when (ui:image-button "picture" picture) (push :picture clicked))
+            (where (getf places :picture))
+            (setf room (multiple-value-list (ui:invisible-button "room" 40 20)))
+            (when (first room) (push :room clicked))
+            (where (getf places :room))))
+      (dolist (name '(:link :small :arrow :picture :room))
+        (apply #'click-at (getf places name))
+        (is (equal (list name) clicked) "~S was clicked, and ~S answered." name clicked)
+        (setf clicked '()))
+      ;; Room that shows nothing says what the mouse does there, for who draws it.
+      (is (equal '(nil t nil) room))
+      (frames '((:mouse-down :left)))
+      (is (equal '(nil t t) room))
+      (frames '((:mouse-up :left)) '((:mouse-move 390 290)))
+      (is (equal '(nil nil nil) room))
+      ;; The keyboard reaches them too.
+      (dolist (name '(("link" :link) ("small" :small) (:up :arrow) ("picture" :picture) ("room" :room)))
+        (setf clicked '())
+        (is (tab-to "w" (first name)))
+        (key :return)
+        (is (equal (rest name) clicked))))))
+
+(test several-lines-are-written
+  (let ((text "one") (changes 0) at)
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 10 :y 10 :width 300 :height 200)
+            (when (ui:text-area nil text :height 100) (incf changes))
+            (where at)))
+      (apply #'click-at at)
+      (key :a :left-ctrl)
+      (type-text "two")
+      (key :return)
+      (type-text "three")
+      (is (string= (format nil "two~%three") text))
+      (is (= 9 changes))
+      (key :up)
+      (key :home)
+      (type-text "1")
+      (is (string= (format nil "1two~%three") text))
+      (key :down)
+      (key :end)
+      (key :backspace)
+      (is (string= (format nil "1two~%thre") text)))))
+
+(test only-the-rows-in-view-are-made
+  (let ((made 0) (clicked nil) at)
+    (with-frames (400 300)
+        (ui:with-ui ()
+          (ui:window ("w" :x 0 :y 0 :width 300 :height 250)
+            (ui:table ("squares" '("number" "square") :height 120)
+              (ui:do-visible-rows (i 100000)
+                (incf made)
+                (when (ui:row (:id i :clickable t)
+                        (ui:cell () (ui:text "~D" i) (when (= i 2) (where at)))
+                        (ui:cell () (ui:text "~D" (* i i))))
+                  (setf clicked i))))))
+      (setf made 0)
+      (frames ())
+      (is (< 2 made 12) "~D rows were made for a table that shows a few." made)
+      (apply #'click-at at)
+      (is (eql 2 clicked))
+      ;; Far down the same place is another row, and still only a few are made.
+      (frames '((:wheel 0 -400)))
+      (dotimes (i 30) (frames ()))          ; the table glides there, and a row that moves away is not clicked
+      (apply #'click-at at)
+      (is (< 500 clicked))
+      (setf made 0)
+      (frames ())
+      (is (< 2 made 12)))))
+
+(defun lit-beside (place)
+  "How many pixels are lit below and to the right of PLACE, (x y), where help for what is there is shown."
+  (let ((image (rl:frame *window* 'body)))
+    (loop for y from (+ (second place) 4) below (min (rl:image-height image) (+ (second place) 70))
+          sum (loop for x from (+ (first place) 4) below (min (rl:image-width image) (+ (first place) 200))
+                    count (/= rl:+black+ (rl:pixel image x y))))))
+
+(defun picture ()
+  "The pixels of the next frame."
+  (copy-seq (rl:image-pixels (rl:frame *window* 'body))))
+
+(defun changed (before)
+  "How many pixels of the next frame are not as in BEFORE, from PICTURE."
+  (loop for was across before for is across (picture) count (/= was is)))
+
+(test help-comes-beside-the-mouse
+  (let (over button)
+    (with-frames ()
+        (ui:with-ui ()
+          (ui:window ("w" :x 10 :y 10 :width 200 :height 80)
+            (ui:text "over")
+            (where over)
+            (when (ui:item-hovered-p) (ui:tooltip () (ui:text "A tooltip") (ui:button "with a button in it")))
+            (ui:button "b")
+            (where button)
+            (ui:hint "Help for the button, which comes after a moment")))
+      (frames '((:mouse-move 390 290)))
+      (let ((without (lit-beside over)))
+        (frames `((:mouse-move ,@over)))
+        (is (< (+ without 500) (lit-beside over)) "A tooltip is shown while the mouse is over the text."))
+      ;; A hint waits a moment.
+      (frames '((:mouse-move 390 290)) `((:mouse-move ,@button)))
+      (let ((at-once (lit-beside button)))
+        (dotimes (i 40) (frames ()))
+        (is (< (+ at-once 500) (lit-beside button)) "A hint is shown when the mouse has rested on the button.")
+        (frames '((:mouse-move 390 290)) ())
+        (is (>= at-once (lit-beside button)) "And it goes when the mouse does.")))))
+
+(test a-plot-shows-what-is-pointed-at
+  (let (bars lines)
+    (with-frames (400 300)
+        (ui:with-ui ()
+          (ui:window ("w" :x 0 :y 0 :width 300 :height 280 :fixed t :title-bar nil)
+            (ui:plot-bars nil '(1 5 9 3) :width 200 :height 80)
+            (setf bars (multiple-value-list (ui:item-rectangle)))
+            (ui:plot-lines nil '(0 4 2 8) :width 200 :height 80)
+            (setf lines (multiple-value-list (ui:item-rectangle)))))
+      (destructuring-bind (x y width height) bars
+        (let ((step (/ (- width 12) 4)) (low (+ y height -9)))
+          (flet ((bar (i) (rl:pixel (rl:frame *window* 'body) (+ x 6 (* i step) 3) low)))
+            (let ((plain (bar 2)))
+              (is (= plain (bar 1)))
+              ;; The mouse is high in the third bar, so that what is said about it is not over the place looked at.
+              (frames `((:mouse-move ,(+ x 6 (* 2.5 step)) ,(+ y 8))))
+              (is (/= plain (bar 2)) "The bar that is pointed at is lit.")
+              (is (= plain (bar 1)))
+              (frames '((:mouse-move 390 290)))))))
+      ;; Its value is written beside the mouse, which is more than a bar or a dot of another colour.
+      (dolist (plot (list bars lines))
+        (destructuring-bind (x y width height) plot
+          (declare (ignore width))
+          (let ((without (picture)))
+            (frames `((:mouse-move ,(+ x 40) ,(+ y (/ height 2)))))
+            (is (< 400 (changed without)))
+            (frames '((:mouse-move 390 290)))))))))
+
+(test a-colour-is-picked-with-the-mouse
+  (let ((color #xFF0000FF))
+    (with-frames (400 400)
+        (ui:with-ui () (ui:window ("w" :x 0 :y 0 :width 300 :height 380 :fixed t :title-bar nil) (ui:color-picker "c" color)))
+      ;; The square is the first thing in the window: to the left is white, and down is black.
+      (click-at 30 30)
+      (is (< 200 (rl:green color)) "Up and to the left is nearly white.")
+      (is (= (rl:green color) (rl:blue color)) "It is still a red.")
+      (click-at 170 170)
+      (is (< (rl:red color) 100) "Down and to the right is dark.")
+      (is (> (rl:red color) (rl:green color)))
+      ;; The bar beside it is the hue.
+      (frames '((:mouse-move 205 90)) '((:mouse-down :left)) '((:mouse-move 205 60)) '((:mouse-up :left)))
+      (is (/= (rl:green color) (rl:blue color)) "The bar changes which colour it is."))))
+
+(test an-object-is-opened-and-changed-by-hand
+  (let ((thing (list 10 "ten")) at)
+    (with-frames (400 300)
+        (ui:with-ui ()
+          (ui:window ("w" :x 0 :y 0 :width 380 :height 280 :fixed t :title-bar nil)
+            (ui:inspect-object thing :label "thing")
+            (where at)))
+      ;; A click on its name opens it.
+      (let ((y (second at)))
+        (frames `((:mouse-move 30 ,y)) ())
+        (let ((closed (picture)))
+          (click-at 30 y)
+          (is (< 200 (changed closed)) "Its parts are shown.")
+          (click-at 30 y)
+          (is (= 0 (changed closed)) "And another click puts them away.")))
+      ;; So does the keyboard, and the first part is a number, which it changes where it is.
+      (key :tab)
+      (key :right)
+      (key :tab)
+      (key :tab)
+      (key :right)
+      (is (= 11 (first thing)))
+      (is (equal "ten" (second thing))))))
+
+(test the-demo-has-a-bar-for-the-whole-window
+  (let ((demo (raclette.ui::make-demo)))
+    (with-frames (900 700) (ui:with-ui () (ui:demo demo))
+      (flet ((keys (&rest keys) (dolist (key keys) (key key) (frames () ()))))
+        (is (not (raclette.ui::demo-bar demo)))
+        (keys :left-alt :down :down :down :return)
+        (is (raclette.ui::demo-bar demo))
+        (frames () ())
+        ;; It is along the top of everything, and its one item takes it away again.
+        (click-at 20 10)
+        (click-at 60 48)
+        (is (not (raclette.ui::demo-bar demo)))))))
 
 ;;; Boxes
 

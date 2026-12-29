@@ -63,4 +63,6 @@
       (show-plots))))
 
 (defun main ()
+  ;; Time begins anew with the window, and a plot wants its times in order.
+  (dolist (column (list *times* *pressures* *flows* *memory*)) (setf (fill-pointer column) 0))
   (rl:run 'frame :title "Signals" :width 800 :height 560))
