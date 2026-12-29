@@ -53,11 +53,14 @@ They are in the style that a program on a telephone begins with.")
 in front of one of the two.")
 
 (defvar *disabled* nil "True while widgets are drawn faint and do nothing.")
+(keep-by-window '*disabled* (constantly nil))
 
 (declaim (inline style))
 (defun style (name)
   "The value of NAME in the style in use."
-  (getf *style* name))
+  (let ((value (getf *style* name)))
+    ;; A measure may be any real number. What is worked out from it is in single floats.
+    (if (typep value '(or double-float ratio)) (f32 value) value)))
 
 (defun ink (name)
   "The colour NAME in the style in use, fainter if widgets are disabled."

@@ -11,6 +11,27 @@ last frame."
         (values pane (>= (pane-frame pane) (1- (ui-frame *ui*))))
         (values (setf (gethash id (ui-panes *ui*)) (apply #'make-pane :id id initial)) nil))))
 
+(defun written-p (name)
+  "True if NAME can be written to a file and read back as a name that is EQUAL: a string, a number, a character,
+a symbol that has a package, or a list of such."
+  (typecase name
+    ((or string number character) t)
+    (symbol (and (symbol-package name) t))
+    (cons (and (written-p (car name)) (written-p (cdr name))))))
+
+(defun forget-panes (ui)
+  "Forget what can be of the panes that have not been there for 600 frames. A window whose name can be written
+may be asked for again by that name, as may an area in it, which is perhaps only behind a tab: where the user put
+the one and how far the other has scrolled is kept, but not what was drawn. A popup begins anew each time, and a
+pane named by an object would keep that object, which there may never be again, from the garbage."
+  (let ((frame (ui-frame ui)) (panes (ui-panes ui)))
+    (flet ((kept-p (pane)
+             (and (member (pane-kind pane) '(:window :child)) (written-p (pane-name pane))
+                  (let ((root (pane-root pane))) (or (null root) (eq root (gethash (pane-id root) panes)))))))
+      (loop for pane being the hash-values of panes using (hash-key id)
+            when (< (pane-frame pane) (- frame 600))
+              do (if (kept-p pane) (setf (pane-draw-list pane) nil) (remhash id panes))))))
+
 (defun raise (pane)
   "Put the outermost pane PANE in front of the others."
   (setf (ui-order *ui*) (append (remove pane (ui-order *ui*)) (list pane))))
@@ -132,7 +153,7 @@ at the bottom."
   (let* ((id (make-id name)) (parent *pane*) (width (resolve-width (or width :fill)))
          (pane (get-pane id :name name :kind :child))
          (height (cond (fit (let ((content (max 1.0 (pane-content-height pane))))
-                              (if height (min content (f32 height)) content)))
+                              (if height (min content (resolve-height height)) content)))
                        (t (resolve-height (or height :fill)))))
          (radius (style :radius)))
     (multiple-value-bind (x y) (place-item width height)
@@ -182,7 +203,10 @@ given. A list of a million lines is as quick as a list of ten."
      (call-with-visible #'body ,count ,height)))
 
 (defun call-with-visible (function count height)
-  (let* ((pane *pane*) (pitch (+ (or height (text-height)) (style :gap-y))) (start (pane-cursor-y pane)))
+  ;; Lines are a pixel apart or more. Their places are worked out in double floats: a single one cannot tell
+  ;; the millionth line from the one after it.
+  (let* ((pane *pane*) (pitch (max 1d0 (float (+ (or height (text-height)) (style :gap-y)) 1d0)))
+         (start (float (pane-cursor-y pane) 1d0)))
     (destructuring-bind (x0 y0 x1 y1) (current-clip)
       (declare (ignore x0 x1))
       ;; One line more at each end is there for the arrow keys to go to.
@@ -190,11 +214,11 @@ given. A list of a million lines is as quick as a list of ten."
             (end (rl:clamp (1+ (ceiling (- y1 start) pitch)) 0 count)))
         (loop with *line* = (list (list count)) ; a new list, to tell this one from others
               for i from first below end
-              do (setf (pane-cursor-y pane) (+ start (f32 (* pitch i)))
+              do (setf (pane-cursor-y pane) (f32 (+ start (* pitch i)))
                        *line* (cons (car *line*) i))
                  (funcall function i))
         (when (plusp count)
-          (setf (pane-cursor-y pane) (+ start (f32 (* pitch count)))
+          (setf (pane-cursor-y pane) (f32 (+ start (* pitch count)))
                 (pane-cursor-x pane) (pane-left pane)
                 (pane-max-y pane) (max (pane-max-y pane) (- (pane-cursor-y pane) (style :gap-y)))))
         nil))))
@@ -329,10 +353,12 @@ known, and it is laid out without being shown."
       (push pane (ui-windows ui))
       ;; The first time, it goes where the program says; from then on the user decides.
       (when (or fixed (< (pane-frame pane) 0))
-        (let ((n (mod (hash-table-count (ui-panes ui)) 8)))
-          (unless (and (not fixed) (plusp (pane-width pane))) ; its place was read from a file
-            (setf (pane-x pane) (f32 (or x (+ (ui-work-x ui) 40 (* 28 n))))
-                  (pane-y pane) (f32 (or y (+ (ui-work-y ui) 40 (* 28 n))))
+        ;; A place that is not given is found once, a little from that of the window before, and kept.
+        (let ((n (mod (hash-table-count (ui-panes ui)) 8))
+              (placed (or (>= (pane-frame pane) 0) (plusp (pane-width pane))))) ; in a frame, or from a file
+          (unless (and (not fixed) (plusp (pane-width pane)))
+            (setf (pane-x pane) (f32 (cond (x) (placed (pane-x pane)) (t (+ (ui-work-x ui) 40 (* 28 n)))))
+                  (pane-y pane) (f32 (cond (y) (placed (pane-y pane)) (t (+ (ui-work-y ui) 40 (* 28 n)))))
                   (pane-width pane) (f32 (or width 0)) (pane-height pane) (f32 (or height 0))
                   (pane-fits pane) (or (null width) (null height))))))
       (setf (pane-title pane) title (pane-close pane) close (pane-padding pane) padding)
@@ -430,10 +456,11 @@ at X, Y, or at the mouse, or under the last widget if that was used with the key
                    (or y (+ 2 (if by-key (+ (ui-item-y ui) (ui-item-height ui)) (rl:mouse-y))))
                    :modal modal)))
 
-(defun open-popup-id (id x y &key modal menu (owner (and (keyboard-used-p) (ui-keyboard *ui*))))
+(defun open-popup-id (id x y &key modal menu flip (owner (and (keyboard-used-p) (ui-keyboard *ui*))))
   (setf (ui-popups *ui*)
         (append (subseq (ui-popups *ui*) 0 (min (current-depth) (length (ui-popups *ui*))))
-                (list (make-popup :id id :x (f32 x) :y (f32 y) :modal modal :menu menu :owner owner :frame (ui-frame *ui*)))))
+                (list (make-popup :id id :x (f32 x) :y (f32 y) :modal modal :menu menu :owner owner :flip flip
+                                  :frame (ui-frame *ui*)))))
   (rl:request-frame 2)
   nil)
 
@@ -489,8 +516,13 @@ called with it once its size is known, to put it somewhere."
       (call-with-popup-pane function id :popup
                             (or place
                                 (lambda (pane)
-                                  (setf (popup-pane popup) pane
-                                        (pane-x pane) (popup-x popup) (pane-y pane) (popup-y popup))))
+                                  ;; A menu in a menu that has no room at the right opens at the left, and
+                                  ;; not on top of the one it is in.
+                                  (let* ((room (- (f32 (rl:window-width)) 4.0 (pane-width pane))) (flip (popup-flip popup))
+                                         (x (if (and flip (> (popup-x popup) room) (>= (- flip (pane-width pane)) 4.0))
+                                                (- flip (pane-width pane))
+                                                (popup-x popup))))
+                                    (setf (popup-pane popup) pane (pane-x pane) x (pane-y pane) (popup-y popup)))))
                             :min-width min-width))))
 
 (defmacro popup ((name) &body body)
@@ -581,6 +613,7 @@ and tooltips."
           (ui-work-x ui) 0.0 (ui-work-y ui) 0.0
           (ui-work-width ui) (f32 (rl:window-width)) (ui-work-height ui) (f32 (rl:window-height)))
     ;; Panes that are gone make room.
+    (when (zerop (mod (ui-frame ui) 600)) (forget-panes ui))
     (setf (ui-order ui) (delete-if (lambda (pane) (< (pane-frame pane) (- (ui-frame ui) 2))) (ui-order ui))
           (ui-popups ui) (let ((lost (position-if (lambda (popup) (< (popup-frame popup) (- (ui-frame ui) 2))) (ui-popups ui))))
                            (subseq (ui-popups ui) 0 lost)))
@@ -590,7 +623,8 @@ and tooltips."
     ;; Whoever puts the keyboard on the screen away is done with the field.
     (when (keyboard-hidden-p) (activate-keyboard nil))
     ;; Escape first calls off what is dragged, then leaves a field of text, then closes a popup.
-    (when (and (not (forget-cargo)) (rl:key-pressed-p :escape) (ui-popups ui)
+    (setf (ui-cancelled ui) (forget-cargo))
+    (when (and (not (ui-cancelled ui)) (rl:key-pressed-p :escape) (ui-popups ui)
                (or (null (ui-keyboard ui)) (and (keyboard-used-p) (not (editing-p))))
                (not (popup-modal (car (last (ui-popups ui))))))
       (setf (ui-popups ui) (butlast (ui-popups ui))))
@@ -606,6 +640,15 @@ and tooltips."
           (raise pane))
         (unless pane (setf (ui-focused ui) nil (ui-keyboard ui) nil))))))
 
+(defun seen-under-mouse-p (pane)
+  "True if the mouse is over PANE where it is seen: inside each of the panes that it is in."
+  (let ((x (rl:mouse-x)) (y (rl:mouse-y)) (around (pane-parent pane)))
+    (and (rl:point-in-rectangle-p x y (pane-x pane) (pane-y pane) (pane-width pane) (pane-height pane))
+         (or (eq pane (pane-root pane)) (null around)
+             (and (rl:point-in-rectangle-p x y (pane-inner-x around) (pane-inner-y around)
+                                           (pane-inner-width around) (pane-inner-height around))
+                  (seen-under-mouse-p around))))))
+
 (defun pane-to-scroll (frame)
   "The innermost pane under the mouse that can scroll, of those there were in FRAME."
   (let ((ui *ui*) (best nil))
@@ -613,8 +656,7 @@ and tooltips."
       (loop for pane being the hash-values of (ui-panes ui)
             when (and (= (pane-frame pane) frame) (eq (pane-root pane) (ui-hovered ui))
                       (plusp (scroll-limit pane))
-                      (rl:point-in-rectangle-p (rl:mouse-x) (rl:mouse-y) (pane-x pane) (pane-y pane)
-                                               (pane-width pane) (pane-height pane))
+                      (seen-under-mouse-p pane)
                       (or (null best) (< (* (pane-width pane) (pane-height pane)) (* (pane-width best) (pane-height best)))))
               do (setf best pane)))
     best))
@@ -667,6 +709,9 @@ of the frame, so that the one it came down on is let go of, and not clicked."
                                  (+ (ui-hover-time ui) (rl:frame-time))
                                  0.0))
     (when (and (ui-hot ui) (< (ui-hover-time ui) 1.0)) (rl:request-frame)) ; for tooltips that wait
+    (cond ((/= (ui-linger-frame ui) (ui-frame ui)) (setf (ui-linger ui) nil)) ; nothing asked: the mouse has left
+          (t (incf (ui-linger-time ui) (rl:frame-time))
+             (when (< (ui-linger-time ui) 1.0) (rl:request-frame))))
     (let ((modal (find-if #'popup-modal (ui-popups ui) :from-end t)))
       (dolist (pane (sorted-panes ui))
         (when (and (= (pane-frame pane) (ui-frame ui)) (not (pane-hidden pane)))

@@ -69,7 +69,8 @@
   (dock-form (ui-dock *ui*)))
 
 (defun (setf dock-layout) (form)
-  (setf (ui-dock *ui*) (parse-dock form))
+  ;; DOCK-SPACE then keeps its own layout to itself, also if this one is of nothing docked.
+  (setf (ui-dock *ui*) (parse-dock form) (ui-dock-given *ui*) t)
   form)
 
 ;;; Changing the tree.
@@ -86,7 +87,8 @@
   "Take the window NAME out of the dock. A split with one part left becomes it."
   (let ((leaf (find-leaf name)))
     (when leaf
-      (setf (leaf-tabs leaf) (remove name (leaf-tabs leaf) :test #'equal))
+      (setf (leaf-tabs leaf) (remove name (leaf-tabs leaf) :test #'equal)
+            (leaf-seen leaf) (remove name (leaf-seen leaf) :test #'equal))
       (when (equal name (leaf-active leaf))
         (setf (leaf-active leaf) (or (first (leaf-seen leaf)) (first (leaf-tabs leaf)))))
       (unless (leaf-tabs leaf)
@@ -193,16 +195,21 @@
         (setf closed close))
       (values clicked held closed))))
 
+(defun tab-width (pane room)
+  "How wide the tab of the window PANE is, where there is ROOM for each tab."
+  (min room (+ (width-of (pane-title pane)) (if (pane-close pane) 40 24))))
+
 (defun draw-leaf-tabs (leaf)
   "The row of tabs over the windows of LEAF. A tab that is dragged away takes its
 window out of the dock; one dragged along the row changes places."
   (let* ((x (node-x leaf)) (y (node-y leaf)) (height (title-height)) (tabs (leaf-seen leaf)))
     (rl:draw-rectangle x y (node-width leaf) height (ink :title))
     (rl:with-clip (x y (node-width leaf) height)
-      (let ((room (/ (- (node-width leaf) 4) (max 1 (length tabs)))) (at (+ x 2)))
-        (dolist (name tabs)
+      (let ((room (/ (- (node-width leaf) 4) (max 1 (length tabs)))) (at (+ x 2)) (before 0.0))
+        (loop for (name next) on tabs
+              do
           (let* ((pane (find-window-pane name)) (title (pane-title pane))
-                 (width (min room (+ (width-of title) (if (pane-close pane) 40 24))))
+                 (width (tab-width pane room))
                  (id (make-id name (make-id :tab))))
             (multiple-value-bind (clicked held closed)
                 (draw-tab id title at (+ y 3) width (- height 3) :pull t
@@ -212,10 +219,15 @@ window out of the dock; one dragged along the row changes places."
               (when held
                 (unless (equal name (leaf-active leaf)) (setf (leaf-active leaf) name))
                 (setf (ui-focused *ui*) pane)
+                ;; It changes places with the tab beside it when the mouse is past the middle of that one.
+                ;; Past its edge is too early: beside a wider tab, the mouse would then be on the other
+                ;; side of this one, and they would change back.
                 (cond ((> (abs (- (rl:mouse-y) (ui-grab-y *ui*))) 14) (tear-off pane leaf))
-                      ((and (< (rl:mouse-x) at) (not (equal name (first tabs)))) (move-tab leaf name -1))
-                      ((and (> (rl:mouse-x) (+ at width)) (not (equal name (car (last tabs))))) (move-tab leaf name 1)))))
-            (incf at width)))))))
+                      ((and (< (rl:mouse-x) (- at (/ before 2))) (not (equal name (first tabs)))) (move-tab leaf name -1))
+                      ((and next (> (rl:mouse-x) (+ at width (/ (tab-width (find-window-pane next) room) 2))))
+                       (move-tab leaf name 1)))))
+            (incf at width)
+            (setf before width)))))))
 
 (defun move-tab (leaf name step)
   (let* ((tabs (copy-list (leaf-tabs leaf))) (i (position name tabs :test #'equal)) (j (+ i step)))
@@ -239,8 +251,8 @@ each other, (:column share first second) for one above the other, and a list of
 titles for windows that share a place as tabs. Call it before the windows are
 made. DOCK-LAYOUT returns how they are docked now."
   (let* ((ui *ui*) (pane (get-pane (make-id :dock-space +first-id+) :kind :dock)))
-    (when (and layout (< (pane-frame pane) 0) (null (ui-dock ui)))
-      (setf (ui-dock ui) (parse-dock layout)))
+    (when (and layout (< (pane-frame pane) 0) (not (ui-dock-given ui)))
+      (setf (dock-layout) layout))
     (setf (pane-x pane) (f32 (ui-work-x ui)) (pane-y pane) (f32 (ui-work-y ui))
           (pane-width pane) (f32 (ui-work-width ui)) (pane-height pane) (f32 (ui-work-height ui))
           (pane-frame pane) (ui-frame ui)
@@ -362,15 +374,28 @@ height), the last four being the button to drop it on."
 
 ;;; Keeping the arrangement.
 
+(defun written-dock (form)
+  "FORM, a dock as a list, without the windows whose names cannot be written. A part that is left with nothing
+is left out."
+  (cond ((null form) nil)
+        ((member (first form) '(:row :column))
+         (destructuring-bind (axis ratio first second) form
+           (let ((first (written-dock first)) (second (written-dock second)))
+             (if (and first second) (list axis ratio first second) (or first second)))))
+        (t (remove-if-not #'written-p form))))
+
 (defun save-layout (path)
-  "Write where windows are, docked and floating, to the file PATH."
+  "Write where windows are, docked and floating, to the file PATH. A window whose :ID is an object, and not a
+name that can be written, is left out."
   (with-open-file (out path :direction :output :if-exists :supersede)
     (with-standard-io-syntax
-      (print (list :raclette-layout 1 :dock (dock-layout)
+      (print (list :raclette-layout 1 :dock (written-dock (dock-layout))
                    :windows (loop for pane being the hash-values of (ui-panes *ui*)
-                                  when (and (eq (pane-kind pane) :window) (null (pane-dock pane)) (not (pane-fits pane)))
-                                    collect (list (pane-name pane) (pane-x pane) (pane-y pane)
-                                                  (pane-width pane) (pane-height pane))))
+                                  when (and (eq (pane-kind pane) :window) (null (pane-dock pane)) (written-p (pane-name pane)))
+                                    ;; A collapsed window is as high as its title: what it comes back to is kept.
+                                    collect (list (pane-name pane) (pane-x pane) (pane-y pane) (pane-width pane)
+                                                  (if (pane-collapsed pane) (pane-full-height pane) (pane-height pane))
+                                                  :collapsed (pane-collapsed pane) :fits (pane-fits pane))))
              out)))
   path)
 
@@ -383,7 +408,10 @@ window on the desktop."
       (let ((form (with-standard-io-syntax (let ((*read-eval* nil)) (read in nil)))))
         (when (and (consp form) (eq (first form) :raclette-layout))
           (setf (dock-layout) (getf (cddr form) :dock))
-          (loop for (name x y width height) in (getf (cddr form) :windows)
+          (loop for (name x y width height . more) in (getf (cddr form) :windows)
                 do (let ((pane (get-pane (window-id name) :name name :kind :window)))
-                     (setf (pane-x pane) x (pane-y pane) y (pane-width pane) width (pane-height pane) height (pane-fits pane) nil)))
+                     ;; A width above nothing is how a window knows that it has a place.
+                     (setf (pane-x pane) x (pane-y pane) y (pane-width pane) (max 1.0 width) (pane-height pane) height
+                           (pane-full-height pane) height
+                           (pane-collapsed pane) (getf more :collapsed) (pane-fits pane) (getf more :fits))))
           t)))))

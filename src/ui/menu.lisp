@@ -77,8 +77,9 @@ DOCK-SPACE, which takes what is left."
           (cond (*disabled*)
                 ((and clicked (not inside)) (toggle-popup popup-id x (+ y height 2) :menu t :owner id))
                 ((and (not open) (or clicked asked beside))
-                 (multiple-value-bind (x y) (if inside (values (+ x width) (- y 4)) (values x (+ y height 2)))
-                   (open-popup-id popup-id x y :menu t :owner id)))))
+                 (if inside
+                     (open-popup-id popup-id (+ x width) (- y 4) :menu t :owner id :flip x)
+                     (open-popup-id popup-id x (+ y height 2) :menu t :owner id)))))
         (when (or hovered open)
           (rl:draw-rectangle x y width height (ink (if open :selected :hot)) :radius (style :radius)))
         (draw-keyboard-ring id x y width height)

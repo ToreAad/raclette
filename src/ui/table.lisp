@@ -60,7 +60,9 @@
         (rl:draw-rectangle (- edge 1) y 2 height (ink :accent)))
       (when held
         ;; Once one is dragged, all but the last keep their widths.
-        (let ((dragged (or (dragged-widths table) (copy-seq (table-widths table)))))
+        ;; The widths of another number of columns, under the same name, are of no use.
+        (let* ((kept (dragged-widths table))
+               (dragged (if (and kept (= (length kept) n)) kept (copy-seq (table-widths table)))))
           (setf (aref dragged i) (max 24.0 (f32 (- (rl:mouse-x) left (/ gap 2))))
                 (aref dragged (1- n)) nil
                 (dragged-widths table) dragged))))

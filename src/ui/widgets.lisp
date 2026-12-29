@@ -333,6 +333,16 @@ KEY returns what to show for a choice."
       value
       (if (floatp value) value (f32 value))))
 
+(defun within (number low high)
+  "NUMBER held to the limits LOW and HIGH. Either may be nil, for no limit, and they may be the wrong way round."
+  (when (and low high (> low high)) (rotatef low high))
+  (let ((number (if high (min number high) number)))
+    (if low (max number low) number)))
+
+(defun typed-text (value format)
+  "VALUE as it is written while it is typed: by FORMAT only if that is a number of decimals."
+  (number-text value (if (stringp format) nil format)))
+
 (defun typing-id (id)
   "The id of the field of text that the number field ID is while it is typed in."
   (make-id :typing id))
@@ -349,26 +359,53 @@ values, if it is, if the number changed, and the number."
         ;; If the keyboard came from the number, it goes back there.
         (when (or entered (null (ui-keyboard *ui*))) (activate-keyboard (and by-key id) :shown by-key))
         (let ((number (read-real text)))
-          (if (and number (string/= text (number-text value format)))
-              (let ((new (like (if (and low high) (rl:clamp number low high) number) value)))
+          ;; Until something is typed, the number is as it was, with all its decimals.
+          (if (and number (string/= text (typed-text value format)))
+              (let ((new (like (within number low high) value)))
                 (values t (/= new value) new))
               (values t nil value)))))))
 
 (defun start-number (id value format)
   "Turn the number field ID into a field of text."
-  (let ((field (typing-id id)) (text (coerce (number-text value (if (stringp format) nil format)) 'simple-string)))
+  (let ((field (typing-id id)) (text (coerce (typed-text value format) 'simple-string)))
     (setf (ui-active *ui*) nil
           (ui-editor *ui*) (make-editor :id field :text text :cursor (length text) :anchor 0))
     (activate-keyboard field :shown (keyboard-on-p id))
     (rl:request-frame 2)))
 
+(defun arrow-steps (id)
+  "How many steps to the right the arrow keys ask for, if the number field ID has the keyboard."
+  (if (keyboard-on-p id)
+      (- (if (rl:key-pressed-p :right :repeat t) 1 0) (if (rl:key-pressed-p :left :repeat t) 1 0))
+      0))
+
 (defun nudge (id value step low high)
-  "VALUE after the left and right arrows, if the number field ID has the keyboard."
-  (let ((new value))
-    (when (keyboard-on-p id)
-      (when (rl:key-pressed-p :left :repeat t) (decf new step))
-      (when (rl:key-pressed-p :right :repeat t) (incf new step)))
-    (like (if (and low high) (rl:clamp new low high) new) value)))
+  "VALUE after the left and right arrows, if the number field ID has the keyboard. What they do not touch is not
+held to the limits either: a program may have put it outside them."
+  (let ((steps (arrow-steps id)))
+    (if (zerop steps) value (like (within (+ value (* steps step)) low high) value))))
+
+(defun slider-share (value low high logarithmic)
+  "How far along a slider from LOW to HIGH the number VALUE is, from 0 to 1."
+  (let ((value (within value low high)))
+    (cond ((= low high) 0.0)
+          (logarithmic (/ (log (/ value low)) (log (/ high low))))
+          (t (/ (- value low) (- high low))))))
+
+(defun slider-value (share low high logarithmic)
+  "The number that is SHARE of the way along a slider from LOW to HIGH."
+  (if logarithmic (* low (expt (/ high low) share)) (rl:lerp low high share)))
+
+(defun slider-nudged (value steps low high step logarithmic)
+  "VALUE after STEPS presses of the right arrow, each STEP, or a hundredth of the way along the slider."
+  (let ((way (if (< high low) -1 1)))
+    (cond (step (+ value (* steps way step)))
+          (logarithmic
+           (let ((new (slider-value (rl:clamp (+ (slider-share value low high t) (* 0.01 steps)) 0.0 1.0) low high t)))
+             ;; A whole number may be too small for a hundredth of the way to change it.
+             (if (and (integerp value) (= (round new) value)) (+ value (* steps way)) new)))
+          ((integerp value) (+ value (* steps way)))
+          (t (+ value (* steps (/ (- high low) 100)))))))
 
 (defun %slider (label value low high format width logarithmic step)
   (let* ((id (make-id label)) (width (resolve-width width)) (height (field-height))
@@ -381,19 +418,16 @@ values, if it is, if the number changed, and the number."
            (multiple-value-bind (clicked hovered held) (interact id x y width height :keys '(:left :right) :pull :x)
              (when (or (key-clicked-p id) (and hovered (rl:mouse-pressed-p) (or (rl:double-clicked-p) (command-key-p))))
                (start-number id model format))
-             (labels ((share (v)
-                        (cond ((= low high) 0.0)
-                              (logarithmic (/ (log (/ (max v low) low)) (log (/ high low))))
-                              (t (/ (- v low) (- high low)))))
-                      (value-at (share)
-                        (if logarithmic (* low (expt (/ high low) share)) (rl:lerp low high share))))
+             (let ((steps (arrow-steps id)))
                ;; A finger that comes down may be going to scroll, so the slider waits until it knows.
                (when (if (eq (rl:pointer-kind) :touch) (or clicked (and held (nth-value 2 (finger-pan)))) held)
-                 (let* ((v (value-at (rl:clamp (/ (- (rl:mouse-x) x 7) (max 1 (- width 14))) 0.0 1.0)))
+                 (let* ((share (rl:clamp (/ (- (rl:mouse-x) x 7) (max 1 (- width 14))) 0.0 1.0))
+                        (v (slider-value share low high logarithmic))
                         (v (if step (* step (round v step)) v)))
-                   (setf new (like (rl:clamp v low high) model))))
-               (setf new (nudge id new (or step (if (integerp model) 1 (/ (- high low) 100))) low high))
-               (let ((thumb (+ x 7 (* (rl:clamp (f32 (share new)) 0.0 1.0) (- width 14)))))
+                   (setf new (like (within v low high) model))))
+               (unless (zerop steps)
+                 (setf new (like (within (slider-nudged new steps low high step logarithmic) low high) model)))
+               (let ((thumb (+ x 7 (* (rl:clamp (f32 (slider-share new low high logarithmic)) 0.0 1.0) (- width 14)))))
                  (draw-button-ground x y width height hovered held :field)
                  (rl:draw-rectangle x y (- thumb x -7) height (rl:fade (ink :accent) (if (or hovered held) 0.6 0.45))
                                     :radius (style :radius))
@@ -403,14 +437,15 @@ values, if it is, if the number changed, and the number."
                  (put-text text (+ x (/ (- width (width-of text)) 2)) (+ y (style :field-y)) (ink :text)))
                (draw-keyboard-ring id x y width height)))))))
     (put-label label)
-    (if (/= new value) (values (changed) new) (values nil value))))
+    (if (/= new model) (values (changed) new) (values nil value))))
 
 (define-place-widget slider (place low high &key format width logarithmic step)
-  "A number between LOW and HIGH, set by dragging. A double click lets it be
-typed. PLACE holds a whole number if it and the limits are whole. FORMAT is how
-many decimals to show, or a string for FORMAT, such as \"~,1F dB\". STEP makes it
-a multiple of that; LOGARITHMIC gives small numbers more room, and needs LOW
-above 0."
+  "A number between LOW and HIGH, set by dragging, or by the arrow keys. A double
+click lets it be typed. PLACE holds a whole number if it and the limits are whole.
+FORMAT is how many decimals to show, or a string for FORMAT, such as \"~,1F dB\".
+STEP makes it a multiple of that; LOGARITHMIC gives small numbers more room, and
+needs LOW and HIGH above 0. HIGH may be the lower of the two, and is then at the
+left. A number that is outside them stays so until the user moves it."
   %slider low high format width logarithmic step)
 
 (defun %drag (label value speed low high format width)
@@ -432,14 +467,14 @@ above 0."
                (let ((v (+ (first (ui-grabbed *ui*))
                            (* (- (rl:mouse-x) (ui-grab-x *ui*)) speed
                               (cond ((rl:key-down-p :shift) 10) ((rl:key-down-p :alt) 0.1) (t 1))))))
-                 (setf new (like (max (or low v) (min (or high v) v)) model))))
+                 (setf new (like (within v low high) model))))
              (setf new (nudge id new (if (integerp model) 1 speed) low high))
              (draw-button-ground x y width height hovered held :field)
              (let ((text (number-text new format)))
                (put-text text (+ x (/ (- width (width-of text)) 2)) (+ y (style :field-y)) (ink :text)))
              (draw-keyboard-ring id x y width height))))))
     (put-label label)
-    (if (/= new value) (values (changed) new) (values nil value))))
+    (if (/= new model) (values (changed) new) (values nil value))))
 
 (define-place-widget drag (place &key (speed 0.1) low high format width)
   "A number changed by dragging it to the sides, SPEED for each step of the mouse;
@@ -449,7 +484,7 @@ and HIGH, if given, limit it. FORMAT is as for SLIDER."
 
 (defun %number-field (label value step low high format width)
   (let* ((new value) (button (field-height)) (width (resolve-width width)))
-    (flet ((limit (v) (max (or low v) (min (or high v) v))))
+    (flet ((limit (v) (within v low high)))
       (group ()
         (multiple-value-bind (changed number)
             (%drag (list :number label) value (if (integerp value) 0.1 step) low high format (- width (* 2 (+ button 3))))
@@ -526,6 +561,7 @@ the text, and true if Enter was pressed."
            (inset (style :field-x)) (room (- width (* 2 inset))))
       (flet ((shown (string) (if password (make-string (length string) :initial-element #\•) string)))
         (when focused
+          (setf (editor-secret editor) password)
           (let ((position (position-at (shown (editor-text editor)) (+ (- (rl:mouse-x) x inset) (editor-scroll-x editor)))))
             (select-with-mouse editor held hovered position))
           (setf changed (edit-with-keys editor (constantly 0)))
@@ -747,16 +783,28 @@ lets its alpha be changed too."
             (let ((a (rl:alpha new)))
               (when (slider nil a 0 255 :width (+ size bar 8) :format "Alpha ~D")
                 (setf new (logior (logandc2 new 255) a)))))
-          (let* ((digits (if alpha 8 6)) (hex (format nil "~V,'0X" digits (if alpha new (ash new -8)))))
-            (draw-swatch-item new)
-            (same-line)
-            (when (text-field nil hex :width (- (+ size bar 8) (* 1.6 (field-height)) 8))
-              (let ((typed (and (= digits (length hex)) (every (lambda (c) (digit-char-p c 16)) hex)
-                                (parse-integer hex :radix 16))))
-                (when typed (setf new (if alpha typed (logior (ash typed 8) (rl:alpha value))) hue nil))))))
+          (draw-swatch-item new)
+          (same-line)
+          (let ((typed (edit-digits new alpha (- (+ size bar 8) (* 1.6 (field-height)) 8))))
+            (when typed (setf new typed hue nil))))
         (setf (remembered memory) (if hue (list new hue saturation brightness) nil))))
     (put-label label)
     (if (/= new value) (values (changed) new) (values nil value))))
+
+(defun edit-digits (color alpha width)
+  "A field with COLOR in hexadecimal digits, eight of them if ALPHA and else six. Returns the colour that is typed,
+once it has all its digits. Until then the field keeps what is typed, though that is no colour."
+  (let* ((digits (if alpha 8 6)) (written (format nil "~V,'0X" digits (if alpha color (ash color -8))))
+         (typing (eql (ui-keyboard *ui*) (make-id :digits))) (memory (make-id :typed))
+         (kept (and typing (remembered memory)))
+         (hex (if (and kept (eql color (second kept))) (first kept) written)))
+    (unless typing (setf (remembered memory) nil))
+    (when (text-field :digits hex :width width) ; a label that is no string is not shown
+      (let* ((whole (and (= digits (length hex)) (every (lambda (c) (digit-char-p c 16)) hex)
+                         (parse-integer hex :radix 16)))
+             (new (cond ((null whole) color) (alpha whole) (t (logior (ash whole 8) (rl:alpha color))))))
+        (setf (remembered memory) (list hex new))
+        (and whole new)))))
 
 (defun draw-swatch-item (color)
   (let ((size (field-height)))
@@ -772,9 +820,10 @@ lets its alpha be changed too."
 (defun call-with-tree-node (function label &key id open leaf selected)
   (let* ((id (make-id (or id label))) (memory (make-id :open id)) (was-open (and (not leaf) (remembered memory open)))
          (height (line-height)) (width (f32 (if (measured-p) (+ 26 (width-of label)) (available-width))))
-         (arrow (f32 (style :indent))))
+         (arrow (f32 (style :indent))) (max-x (pane-max-x *pane*)))
     (multiple-value-bind (x y) (place-item width height)
-      (setf (pane-max-x *pane*) (max (pane-left *pane*) (min (pane-max-x *pane*) (+ x (max 26.0 (width-of label) arrow 26.0)))))
+      ;; It is as wide as the pane, but needs no more than its label, and what came before needs what it needed.
+      (setf (pane-max-x *pane*) (max max-x (+ x (max 26.0 (+ arrow (width-of label))))))
       (multiple-value-bind (toggled) (if leaf nil (interact (make-id :arrow id) x y arrow height :tab nil))
         (multiple-value-bind (clicked hovered)
             (interact id x y width height :keys (unless leaf '(:left :right)) :kind (when (eq selected t) :chosen))
@@ -810,9 +859,9 @@ click then chooses, and the arrow opens."
 
 (defun call-with-section (function label &key id open close)
   (let* ((id (make-id (or id label))) (memory (make-id :open id)) (was-open (remembered memory open))
-         (height (field-height)) (width (available-width)))
+         (height (field-height)) (width (available-width)) (max-x (pane-max-x *pane*)))
     (multiple-value-bind (x y) (place-item width height)
-      (when (measured-p) (setf (pane-max-x *pane*) (max (pane-left *pane*) (min (pane-max-x *pane*) (+ x 40.0 (width-of label))))))
+      (when (measured-p) (setf (pane-max-x *pane*) (max max-x (+ x 40.0 (width-of label)))))
       (when (and close (draw-close-button (make-id :close id) (- (+ x width) height) (+ y 3) (- height 6))) (funcall close))
       (multiple-value-bind (clicked hovered held) (interact id x y width height)
         (when clicked (setf was-open (not was-open) (remembered memory) was-open))

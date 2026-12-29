@@ -259,7 +259,15 @@ table for what single widgets remember.
   strings, numbers, symbols or lists get a number in a weak table, so any object can be one.
   A part of a widget has the id of a keyword inside the widget's: `(make-id :popup id)`. A part of a pane, such
   as its title or an edge, has one that no widget in the pane can have: `part-id`. A list is gone through
-  for a thousand conses and no more, so it may go in circles.
+  for a thousand conses and no more, so it may go in circles. A symbol is known by its name and its package,
+  not by `sxhash` alone, to which `a` and `:a` may be the same.
+- **Panes are forgotten** 600 frames after they were last there, but for windows, and the areas in them, that
+  are known by a name that can be written. Those may be asked for again, by the program or from a file of the
+  layout, and keep their places; a window behind a tab keeps how far its areas have scrolled. What was drawn
+  in them is let go of. A pane that is known by an object would keep that object alive, so it is forgotten.
+  What single widgets remember has no time on it, and is kept.
+- **For how long the mouse has been over a widget** is counted for the hot one, by its id, and for one that
+  cannot be hot, such as text or a disabled button, by its place.
 - **Which pane the mouse is over** is worked out once, at the start of a frame, from where
   panes were in the last. So a widget knows at once whether it is hovered.
 - **Where the keyboard can go** is known at the end of a frame: each widget that can be used
@@ -286,7 +294,10 @@ table for what single widgets remember.
   and the ground of a table's row is filled in when the row is. The draw list has three
   functions for that, and the user interface no other knowledge of it.
 - **The dock** is a tree of splits and leaves that is written as a list. Dragging changes
-  the tree; `dock-space` gives each leaf its rectangle.
+  the tree; `dock-space` gives each leaf its rectangle. A tab changes places with the one beside it when the
+  mouse is past the middle of that one, so that they do not change back.
+- **A file of the layout** is one list: the dock, and for each window that floats its name, place and size,
+  and after those `:collapsed` and `:fits`. Only names that can be written are in it.
 
 ## The layout
 

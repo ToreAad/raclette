@@ -2133,7 +2133,8 @@ How windows are docked, as a list that DOCK-SPACE takes. Setf-able.
 ```
 
 ```text
-Write where windows are, docked and floating, to the file PATH.
+Write where windows are, docked and floating, to the file PATH. A window whose :ID is an object, and not a
+name that can be written, is left out.
 ```
 
 ```lisp
@@ -2434,11 +2435,12 @@ A list of CHOICES, all in view or scrolled to, to set PLACE to one of them.
 ```
 
 ```text
-A number between LOW and HIGH, set by dragging. A double click lets it be
-typed. PLACE holds a whole number if it and the limits are whole. FORMAT is how
-many decimals to show, or a string for FORMAT, such as "~,1F dB". STEP makes it
-a multiple of that; LOGARITHMIC gives small numbers more room, and needs LOW
-above 0.
+A number between LOW and HIGH, set by dragging, or by the arrow keys. A double
+click lets it be typed. PLACE holds a whole number if it and the limits are whole.
+FORMAT is how many decimals to show, or a string for FORMAT, such as "~,1F dB".
+STEP makes it a multiple of that; LOGARITHMIC gives small numbers more room, and
+needs LOW and HIGH above 0. HIGH may be the lower of the two, and is then at the
+left. A number that is outside them stays so until the user moves it.
 ```
 
 ```lisp

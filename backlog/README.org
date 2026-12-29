@@ -40,7 +40,7 @@ works, and =AGENTS.md= how to work on it.
 | [[file:014-multi-selection.org][014]] | DONE | Select many rows at once |
 | [[file:015-richer-plots.org][015]] | DONE | Plots with axes, zoom and several lines |
 | [[file:017-text-input-methods.org][017]] | TODO | Input methods for Chinese, Japanese and Korean |
-| [[file:037-review-user-interface.org][037]] | TODO | What a review found: the user interface |
+| [[file:037-review-user-interface.org][037]] | DONE | What a review found: the user interface |
 
 * Layout
 | Item | Status | Title |

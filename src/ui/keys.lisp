@@ -267,7 +267,7 @@ scrolled away, take the keyboard to what is nearest to where it was."
             (alt (go-to-menu-bar here))
             ((and (rl:key-down-p :ctrl) (rl:key-pressed-p :tab :repeat t)) (go-to-next-window back))
             ((pressed :tab) (go-to-next here back))
-            ((and (pressed :escape) (keyboard-used-p) (null (ui-popups ui)))
+            ((and (pressed :escape) (keyboard-used-p) (null (ui-popups ui)) (not (ui-cancelled ui)))
              (if (and here (eq (stop-kind here) :bar)) (leave-menu-bar) (activate-keyboard nil)))
             ((or back (eq own t)))
             ((pressed :page-up) (scroll-page here -1))

@@ -1,6 +1,6 @@
 #+TITLE: 037 What a review found: the user interface
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DONE
 :EPIC: User interface
 :DEPENDS: 006 007 008 012 014
 :CREATED: 2026-12-28
@@ -85,3 +85,55 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 * References
 - [[file:../design.md][design.md]], "The user interface"
 - [[file:../docs/ui.md][docs/ui.md]], [[file:../src/ui/widgets.lisp][src/ui/widgets.lisp]], [[file:../src/ui/pane.lisp][src/ui/pane.lisp]], [[file:../src/ui/dock.lisp][src/ui/dock.lisp]]
+
+* Results
+Done on 2026-12-29, but for what widgets remember, which is still not pruned. 26 new tests in the suite =interface=, 72
+checks, each of which uses the widget with the mouse or the keyboard and fails with the code as it was. The pictures are
+as they were.
+
+** Numbers
+- =within= holds a number to limits of which either may be missing and which may be the wrong way round. It is used when
+  the user did something, by mouse, arrows or typing, and not otherwise: a number that the program put outside its limits
+  is shown as it is. A widget reports a change against the number as it works with it, so =1/3= is left alone
+- A slider may go from high to low. Its arrows go a hundredth of the way along it, also when it is =:logarithmic=
+  (=slider-nudged=), and a whole number that this would not change goes by one
+- Typing begins from =typed-text=, and nothing has changed until what is typed differs from that
+- The digits of a colour are a field of their own, =edit-digits=, which keeps what is typed while it has the keyboard
+  and the colour is the one it left
+
+** Widgets
+- =tree-node= and =section= add what they need to the widest place that was there before them
+- The widths that the columns of a table were dragged to are used only for as many columns
+- The box of =multi-select= takes no index that is beyond the items there are now
+- A menu in a menu has =:flip=, where its right edge goes if there is no room at the right
+- =linger-time= counts how long the mouse has been over a widget that is not hot, known by its place, so
+  =item-hovered-p :after= and =hint= work for text, images, groups and disabled widgets
+- =child :fit t= takes any height that =resolve-height= does
+- =do-visible= places its lines in double floats, a pixel apart or more
+- A field with =:password= copies and cuts nothing, and pasting nothing leaves what is selected
+- The inspector shows as much of a vector as its length, prints no more of a string than it shows, and gives a string
+  of a thousand characters or more no field. /This was not looked into by the review:/ a megabyte took a second a frame
+
+** Panes and the dock
+- =forget-panes=, every 600 frames: a pane that has not been there for 600 frames is forgotten, but for a window, or an
+  area in one, with a name that can be written (=written-p=). Those keep their places and how far they have scrolled, and
+  lose their draw lists. Twenty windows named by objects, shown and then not, leave no pane
+- =save-layout= writes the names that can be written, the height a collapsed window comes back to, =:collapsed= and
+  =:fits=; =load-layout= reads them, and files as they were before. =dock-space :layout= is used only if no layout has
+  been given, also if the one given is of nothing docked (=dock-given=)
+- A tab changes places with the one beside it when the mouse is past the middle of that one
+- =undock= takes the window out of =leaf-seen= too
+- A =:fixed= window without =:x= and =:y= finds its place once
+- The wheel goes to a pane only where the panes around it let it be seen (=seen-under-mouse-p=)
+- =*pane*= and =*disabled*= are kept by window
+- The Escape that calls off a drag does nothing more in that frame (=cancelled=)
+
+** Ids and style
+- =make-id= mixes the package of a symbol in, but for keywords, and gives a number that is larger than an id in two parts
+- =style= turns a double float or a ratio into a single float
+
+** Not done
+- =ui-memory= is not pruned. What a widget remembers has no time on it, and to forget by time would close the nodes of
+  a tree that has been collapsed for a while. It is a fixnum and a small value for each widget that has ever remembered
+  something; a program that shows a great many objects for a long time will see it grow
+- An area with a written name inside a window that is forgotten goes one round of 600 frames after its window

@@ -28,7 +28,8 @@ of the new value. Define a method to show a class in your own way.")
       (nreverse parts)))
   (:method ((object array))
     (unless (stringp object)
-      (loop for i from 0 below (min 1000 (array-total-size object))
+      ;; A vector may have room for more than it has.
+      (loop for i from 0 below (min 1000 (if (vectorp object) (length object) (array-total-size object)))
             collect (let ((i i))
                       (list (if (vectorp object) (format nil "~D" i) (format nil "row-major ~D" i))
                             (row-major-aref object i) (lambda (new) (setf (row-major-aref object i) new)))))))
@@ -57,7 +58,8 @@ of the new value. Define a method to show a class in your own way.")
   (let ((text (handler-case
                   (let ((*print-length* 8) (*print-level* 3) (*print-pretty* nil) (*print-circle* t)
                         (*print-readably* nil))
-                    (prin1-to-string object))
+                    ;; No more of a long string is printed than is shown.
+                    (prin1-to-string (if (and (stringp object) (> (length object) limit)) (subseq object 0 limit) object)))
                 (error () "#<cannot be printed>"))))
     (substitute #\Space #\Newline
                 (if (> (length text) limit) (concatenate 'string (subseq text 0 limit) "…") text))))
@@ -84,7 +86,7 @@ of a new value, lets OBJECT itself be."
                     (let ((new object) (speed (if (integerp object) 0.2 (max 0.001 (* 0.005 (abs object))))))
                       (when (drag '(:value) new :width (min 160 (available-width)) :speed speed)
                         (funcall setter new))))
-                   ((and setter (stringp object))
+                   ((and setter (stringp object) (< (length object) 1000)) ; more is not for a field of one line
                     (let ((new object))
                       (when (text-field '(:value) new :width (available-width)) (funcall setter new))))
                    ((and setter (member object '(t nil)))

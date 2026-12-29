@@ -64,6 +64,11 @@ A window is known by its title. If the title changes, give it an `:id` that does
     (ui:text "...")))
 ```
 
+Where the user put a window is remembered for as long as the program runs, also while the window is not there,
+if it is known by something that can be written down: a string, a number, a symbol, or a list of them. The `:id`
+may also be an object of your own. Such a window is forgotten some seconds after it was last shown, so that the
+object is not kept alive by it.
+
 When a click belongs to the user interface, your program should leave it alone.
 `wants-mouse-p` and `wants-keyboard-p` say so.
 
@@ -99,6 +104,7 @@ button), `item-active-p`, `item-entered-p` (Return was pressed) and `item-rectan
 
 Double-click a slider or a drag to type a number. Text is edited as elsewhere: words
 with Ctrl and the arrows, Ctrl+Z and Ctrl+Y, the clipboard, a double click for a word.
+What is in a `:password` field cannot be copied.
 
 ## Places
 
@@ -118,7 +124,8 @@ A widget that changes something takes a place, like `setf`:
 ```
 
 It returns true in a frame in which the user changed the place. A number keeps its
-kind: a slider from 0 to 30 gives whole numbers if the place holds one. The forms in a
+kind: a slider from 0 to 30 gives whole numbers if the place holds one. A number that the program
+has put outside the limits is shown as it is, and held to them once the user moves it. The forms in a
 place are evaluated once in a frame, as `incf` has it, so `(aref boxes (next-index))` is safe.
 
 If something is to happen when a value is set, make a `(setf name)` function, and the
@@ -408,7 +415,8 @@ starts out:
 
 A window whose name is in the layout is docked there; the others float. `(dock-layout)`
 is the layout as it is now, and can be set. `save-layout` and `load-layout` keep it in a
-file, with the places of floating windows, so the user finds everything as it was.
+file, with the places of floating windows and which of them are collapsed, so the user finds everything
+as it was. The layout given to `dock-space` is for when there is no such file.
 [workbench](../examples/workbench.lisp) is a whole program made in this way.
 
 ## Inspecting objects

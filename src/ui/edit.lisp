@@ -13,6 +13,7 @@
   (typing nil)                          ; the last change was typing: the next joins it
   (lines nil)                           ; may it have several?
   (goal nil)                            ; the x that up and down aim for
+  (secret nil)                          ; a password, which is not to be copied
   (blink 0.0 :type single-float)
   (scroll-x 0.0 :type single-float))
 
@@ -140,7 +141,9 @@ lines to go up or down, and returns a position. Returns true if the text changed
         (when (pressed :a) (setf (editor-anchor editor) 0 (editor-cursor editor) (length (text))))
         (when (or (pressed :c) (pressed :insert)) (copy-text editor))
         (when (pressed :x) (cut-text editor))
-        (when (pressed :v) (replace-selection editor (clean-input (remove #\Return (rl:clipboard)) (editor-lines editor))))
+        (when (pressed :v)              ; with nothing to paste, what is selected stays
+          (let ((pasted (clean-input (remove #\Return (rl:clipboard)) (editor-lines editor))))
+            (when (plusp (length pasted)) (replace-selection editor pasted))))
         (when (pressed :z) (if shift (redo-edit editor) (undo-edit editor)))
         (when (pressed :y) (redo-edit editor)))
       ;; With AltGr, which is Ctrl+Alt to some systems, signs are still typed.
@@ -150,7 +153,9 @@ lines to go up or down, and returns a position. Returns true if the text changed
     (not (eq before (editor-text editor)))))
 
 (defun copy-text (editor)
-  (let ((text (selected-text editor))) (when (plusp (length text)) (setf (rl:clipboard) text))))
+  (let ((text (selected-text editor)))
+    (when (and (plusp (length text)) (not (editor-secret editor))) (setf (rl:clipboard) text))))
 (defun cut-text (editor)
-  (copy-text editor)
-  (unless (= (editor-cursor editor) (editor-anchor editor)) (replace-selection editor "")))
+  (unless (editor-secret editor)        ; what cannot be copied is not taken away either
+    (copy-text editor)
+    (unless (= (editor-cursor editor) (editor-anchor editor)) (replace-selection editor ""))))

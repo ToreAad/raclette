@@ -46,7 +46,8 @@ a popup or a tooltip."
 (defstruct (popup (:copier nil))
   (id 0 :type fixnum) (x 0.0) (y 0.0) (modal nil) (pane nil) (frame 0 :type fixnum)
   (owner nil)                           ; the widget the keyboard goes back to when it closes
-  (menu nil))                           ; it is that of a MENU
+  (menu nil)                            ; it is that of a MENU
+  (flip nil))                           ; where its right edge goes if there is no room to the right of X
 
 (defstruct (stop (:copier nil))
   "A widget the keyboard can go to, and where it was drawn: see keys.lisp."
@@ -90,8 +91,12 @@ a popup or a tooltip."
   (item-id nil) (item-hovered nil) (item-clicked nil) (item-changed nil) (item-entered nil)
   (item-x 0.0) (item-y 0.0) (item-width 0.0) (item-height 0.0)
   (hover-time 0.0 :type single-float)   ; how long the mouse has been over the same widget
+  ;; The same for a widget that the mouse can do nothing with, such as text, which is known by its place.
+  (linger nil) (linger-time 0.0 :type single-float) (linger-frame -1 :type fixnum)
   (work-x 0.0) (work-y 0.0) (work-width 0.0) (work-height 0.0) ; the window less its menu bar
   (dock nil) (dock-pane nil)            ; see dock.lisp
+  (dock-given nil)                      ; the dock has been given a layout, which may be none
+  (cancelled nil)                       ; Escape called off a drag in this frame, and does nothing more
   (editor nil))                         ; see edit.lisp
 
 (defconstant +first-id+ 5381 "The id that all others begin with.")
@@ -100,6 +105,8 @@ a popup or a tooltip."
   "The user interface that widgets belong to. A window in memory has one of its
 own; the window on the desktop has this one.")
 (defvar *pane* nil "The pane that widgets are put in.")
+;; A frame of another window, drawn inside the body of a pane of this one, is in no pane.
+(keep-by-window '*pane* (constantly nil))
 (defvar *id* +first-id+ "The id that the ids of widgets begin with.")
 (declaim (type ui *ui*) (type fixnum *id*))
 
@@ -140,8 +147,14 @@ when they are EQUAL; any other object is the same only as itself."
     (string (let ((id (mix-id id 1)))
               (loop for char across thing do (setf id (mix-id id (char-code char))))
               id))
-    (fixnum (mix-id (mix-id id 2) thing))
-    ((or symbol number character) (mix-id (mix-id id 3) (sxhash thing)))
+    ;; MIX-ID sees as much of a number as an id has bits, so a large one is given to it in two parts.
+    (fixnum (let ((id (mix-id (mix-id id 2) thing)))
+              (if (<= 0 thing +id-mask+) id (mix-id id (ash thing (- (integer-length +id-mask+)))))))
+    (keyword (mix-id (mix-id id 3) (sxhash thing)))
+    ;; SXHASH may know a symbol by its name alone, and A is not :A, nor the A of another package.
+    (symbol (let ((package (symbol-package thing)))
+              (mix-id (mix-id (mix-id id 3) (sxhash thing)) (if package (sxhash (package-name package)) 1))))
+    ((or number character) (mix-id (mix-id id 3) (sxhash thing)))
     (cons (list-id thing id))
     (t (mix-id (mix-id id 5) (object-number thing)))))
 
@@ -430,9 +443,20 @@ pulled that way: :X, or T for any, or :HELD for any after it has rested a moment
 
 ;;; Asking about the last widget.
 
+(defun linger-time (ui)
+  "For how long the mouse has been over the last widget, which is not the hot one. It is the same widget as in
+the frame before if it is in the same place."
+  (let ((place (list (ui-item-x ui) (ui-item-y ui) (ui-item-width ui) (ui-item-height ui))))
+    (unless (equal place (ui-linger ui)) (setf (ui-linger ui) place (ui-linger-time ui) 0.0))
+    (setf (ui-linger-frame ui) (ui-frame ui))
+    (ui-linger-time ui)))
+
 (defun item-hovered-p (&key (after 0))
   "True if the mouse is over the last widget, and has been for AFTER seconds."
-  (and (ui-item-hovered *ui*) (>= (ui-hover-time *ui*) after)))
+  (let ((ui *ui*))
+    (and (ui-item-hovered ui)
+         (or (not (plusp after))
+             (>= (if (and (ui-item-id ui) (eql (ui-item-id ui) (ui-hot ui))) (ui-hover-time ui) (linger-time ui)) after)))))
 (defconstant +long-press+ 0.5 "For how many seconds a finger rests before it is the right button.")
 
 (defconstant +pick-up+ 0.25

@@ -71,9 +71,11 @@ MULTI-SELECT it is in."
 
 (defun marquee-items (selecting)
   "What is selected with the box as it is."
-  (let ((marquee (selecting-marquee selecting)) (first nil) (last nil))
+  (let* ((marquee (selecting-marquee selecting)) (first nil) (last nil)
+         (items (selecting-items selecting)) (count (if (integerp items) items (length items))))
     (loop for index being the hash-keys of (marquee-inside marquee) using (hash-value in)
-          when in do (setf first (min index (or first index)) last (max index (or last index))))
+          ;; There may be fewer items now than when the box was begun.
+          when (and in (< index count)) do (setf first (min index (or first index)) last (max index (or last index))))
     ;; What scrolled past too quickly to be drawn is in the box if it is between others that are.
     (add-items (when first
                  (loop for item in (items-between selecting first last) for index from first
