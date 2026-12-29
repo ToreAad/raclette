@@ -238,6 +238,10 @@ in FUNCTION can be put right as one in a frame can."
 ;;; A window in memory plays its sounds to nobody, and no other window hears them.
 (keep-by-window '*voices* (constantly '()))
 
+(defun window-voices (window)
+  "The voices that play in WINDOW, for one who is not in a frame of it."
+  (if (eq window *open*) *voices* (cdr (assoc '*voices* (win-kept window)))))
+
 ;;; One frame.
 
 (defun take-events (window events)
@@ -368,7 +372,8 @@ true until the window closes. FPS and IDLE are as for RUN."
     (lambda ()
       (let ((missing (if fps (- (/ 1d0 fps) (- (now) (win-stepped window))) 0)))
         (when (or (<= missing 0) (backend-rest (win-backend window) missing))
-          (let* ((quiet (and idle (<= settling 0) (<= (win-wanted window) 0) (every #'voice-paused *voices*) (null *jobs*)))
+          (let* ((quiet (and idle (<= settling 0) (<= (win-wanted window) 0) (null *jobs*)
+                             (every #'voice-paused (window-voices window))))
                  (events (new-events window (if quiet 0.1 0.0))))
             (when events (setf settling 3))
             (when (or (not quiet) events (plusp (win-wanted window)) *jobs*)

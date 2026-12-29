@@ -476,6 +476,168 @@ layout remember belongs to the window, so that is where to ask for it."
   (signals error (rl::parse-number "1e3000000"))
   (signals error (rl::parse-number "1e-3000000")))
 
+(defun try-font (octets)
+  "Use the font in OCTETS as text does. Nil if it is no font; any other error is the caller's."
+  (handler-case
+      (let* ((font (rl:load-font octets)) (face (rl::font-typeface font)))
+        (rl:text-width "Aé@g Å" :font font)
+        (loop for char across "Aé@g;i" do (rl::rasterize-glyph face (rl::font-glyph font (char-code char)) 0.02 0.25))
+        (dotimes (glyph 12 t) (rl::rasterize-glyph face glyph 0.02 0.25)))
+    (rl:bad-font () nil)))
+
+(test a-damaged-font-is-a-bad-font
+  (let* ((good (rl::read-file-bytes (rl::asset "JetBrainsMono-Regular.ttf"))) (length (length good))
+         (random (sb-ext:seed-random-state 11)) (start (get-internal-real-time)))
+    (is-true (try-font good))
+    (finishes
+      (loop for end in (append (loop for i from 0 below 700 by 7 collect i) (loop for i from 700 below length by (floor length 60) collect i))
+            do (try-font (subseq good 0 end))))
+    (is-false (try-font (subseq good 0 400)))
+    ;; One octet is another: in the list of tables, in the tables of numbers, and in the outlines. The first
+    ;; four are ones that took seconds, or all the memory there is.
+    (finishes
+      (loop for (at to) in (append '((28599 51) (36500 51) (35648 52) (151 95))
+                                   (loop repeat 500 collect (list (random 40000 random) (random 256 random))))
+            do (let ((copy (copy-seq good)))
+                 (setf (aref copy at) to)
+                 (try-font copy))))
+    (is (< (- (get-internal-real-time) start) (* 60 internal-time-units-per-second)))))
+
+(defun png-file (width height depth kind data &optional transparency)
+  "The contents of a PNG file that says it is WIDTH by HEIGHT, of DEPTH bits and colour type KIND, around DATA."
+  (labels ((u32 (n) (loop for shift from 24 downto 0 by 8 collect (ldb (byte 8 shift) n)))
+           (chunk (name contents)
+             (let ((body (concatenate 'rl::u8-vector (map 'list #'char-code name) contents)))
+               (append (u32 (length contents)) (coerce body 'list) (u32 (rl::crc32 body))))))
+    (coerce (append (coerce rl::*png-signature* 'list)
+                    (chunk "IHDR" (append (u32 width) (u32 height) (list depth kind 0 0 0)))
+                    (when transparency (chunk "tRNS" transparency))
+                    (chunk "IDAT" (rl::deflate (coerce data 'rl::u8-vector)))
+                    (chunk "IEND" '()))
+            'rl::u8-vector)))
+
+(test a-damaged-picture-is-a-bad-image
+  (let* ((good (rl::encode-png (rl:generate-image 9 9 (lambda (x y) (rl:rgba (* 20 x) (* 20 y) 100 (* 15 (+ x y)))))))
+         (random (sb-ext:seed-random-state 5)))
+    (flet ((try (octets) (handler-case (rl::decode-png octets) (rl:bad-image () nil))))
+      (is (= 9 (rl:image-width (try good))))
+      (finishes (dotimes (end (length good)) (try (subseq good 0 end))))
+      (finishes (dotimes (i 2000)
+                  (let ((copy (copy-seq good)))
+                    (setf (aref copy (random (length copy) random)) (random 256 random))
+                    (try copy))))))
+  ;; A file of a few octets does not get the room it says it needs.
+  (signals rl:bad-image (rl::decode-png (png-file 30000 30000 8 2 '(0 0 0 0))))
+  (signals rl:bad-image (rl::decode-png (png-file 1000 40000 8 2 '(0 0 0 0))))
+  (signals rl:bad-image (rl::decode-png (png-file 1 1 3 0 '(0 0))))
+  (signals rl:bad-image (rl::decode-png (png-file 1 1 16 3 '(0 0 0))))
+  ;; A colour that stands for nothing, and is cut short, is left out.
+  (is (= (rl:rgba 10 20 30) (rl:pixel (rl::decode-png (png-file 1 1 8 2 '(0 10 20 30) '(0 10))) 0 0))))
+
+(test the-colour-that-stands-for-nothing-has-sixteen-bits
+  (let ((image (rl::decode-png (png-file 2 1 16 0 '(0 #x5A #x36 #x5A #x37) '(#x5A #x37)))))
+    (is (= 255 (rl:alpha (rl:pixel image 0 0))))
+    (is (= 0 (rl:alpha (rl:pixel image 1 0))))))
+
+(defun wav-file (rate samples &key (before '()) (format 1) (more '()))
+  "The contents of a WAV file of one channel and 16 bits. BEFORE goes in front of its fmt chunk, MORE at the end of it."
+  (labels ((le (n size) (loop for i below size collect (ldb (byte 8 (* 8 i)) n)))
+           (tag (name) (map 'list #'char-code name)))
+    (let ((body (append (tag "WAVE") before
+                        (tag "fmt ") (le (+ 16 (length more)) 4)
+                        (le format 2) (le 1 2) (le rate 4) (le (* 2 rate) 4) (le 2 2) (le 16 2) more
+                        (tag "data") (le (* 2 (length samples)) 4) (loop for sample in samples append (le sample 2)))))
+      (coerce (append (tag "RIFF") (le (length body) 4) body) 'rl::u8-vector))))
+
+(test a-damaged-sound-is-a-bad-sound
+  (flet ((try (octets) (handler-case (rl::decode-wav octets) (rl:bad-sound () nil)))
+         (cuts (octets) (loop for end below (length octets) collect (subseq octets 0 end))))
+    (is (= (* 2 48000) (length (rl::sound-samples (try (wav-file 8000 (loop repeat 8000 collect 1000)))))))
+    ;; A chunk before the format, and the long form of the format, with the real one at its end.
+    (let ((later (wav-file 8000 '(1 2 3 4) :before (append (map 'list #'char-code "LIST") '(4 0 0 0 1 2 3 4))))
+          (long (wav-file 8000 '(1 2 3 4) :format #xFFFE :more (append '(22 0 16 0 1 0 0 0 1 0) (loop repeat 14 collect 0)))))
+      (is-true (try later))
+      (is-true (try long))
+      (finishes (mapc #'try (cuts later)))
+      (finishes (mapc #'try (cuts long))))
+    (signals rl:bad-sound (rl::decode-wav (wav-file 0 '(1 2 3 4))))
+    ;; A file with no samples is 44 octets, and is a sound.
+    (let ((nothing (try (wav-file 8000 '()))))
+      (is (zerop (length (rl::sound-samples nothing))))
+      (finishes (let ((window (rl:make-offscreen-window 20 20)))
+                  (dotimes (i 3) (rl:frame window (lambda () (rl:play-sound nothing)))))))))
+
+(test a-tab-and-the-end-of-a-line-from-windows-are-no-boxes
+  (flet ((drawn (string) (rl:image-pixels (rl:with-image (200 60) (rl:clear rl:+white+) (rl:draw-text string 5 5 rl:+black+)))))
+    (is (equalp (drawn "a    b") (drawn (format nil "a~Cb" #\Tab))))
+    (is (equalp (drawn (format nil "a~%b")) (drawn (format nil "a~C~%b" #\Return))))
+    (is (zerop (rl:text-width (string #\Return))))))
+
+(test a-glyph-too-large-for-the-atlas-is-made-smaller-and-drawn-larger
+  ;; With a hundred units to the em, where Inter has 2048, every glyph is twenty times as large.
+  (let* ((face (rl::copy-typeface (rl::font-typeface rl:*font*))) (font (rl::%make-font "large" face))
+         (window (rl:make-offscreen-window 1600 1600)))
+    (setf (rl::typeface-units face) 100)
+    (let ((image (rl:frame window (lambda () (rl:clear rl:+white+) (rl:draw-text "W" 0 0 rl:+black+ :size 60 :font font)))))
+      (is (< 1023 (loop for x below 1600 count (loop for y below 1600 by 5 thereis (< (rl:red (rl:pixel image x y)) 128)))))
+      (is-false (rl::atlas-full (rl::win-atlas window)))))
+  (multiple-value-bind (cover width height left top shrunk)
+      (rl::rasterize-glyph (rl::font-typeface rl:*font*) (rl::font-glyph rl:*font* (char-code #\W)) 0.05 0 30)
+    (declare (ignore left top))
+    (is (= (length cover) (* width height)))
+    (is (<= (max width height) 30))
+    (is (= 4 shrunk)))
+  (let ((rl::*atlas* (rl::make-atlas)))
+    ;; What can never be there does not have the atlas emptied, and while it is full, what has a place keeps it.
+    (is (null (rl::atlas-place rl::*atlas* 2000 10)))
+    (is-false (rl::atlas-full rl::*atlas*))
+    (setf (rl::atlas-full rl::*atlas*) t)
+    (let ((sprites (rl::font-sprites rl:*font*)))
+      (is (eq (rl::glyph-sprite sprites rl:*font* 65 20 0) (rl::glyph-sprite sprites rl:*font* 65 20 0))))))
+
+(test the-places-in-an-image-are-any-numbers
+  (let ((image (rl:make-image 4.2 2.6 :color rl:+red+)) (target (rl:make-image 8 8)))
+    (is (equal '(4 3) (list (rl:image-width image) (rl:image-height image))))
+    (setf (rl:pixel image 1.7 0.2) rl:+blue+)
+    (is (= rl:+blue+ (rl:pixel image 1 0)))
+    (is (= rl:+blue+ (rl:pixel image 1.2 0.9)))
+    (is (= rl:+blank+ (rl:pixel image -0.5 0)))
+    (is (= rl:+blue+ (rl:pixel (rl:crop-image image 0.6 0.4 2.0 2.0) 0 0)))
+    (rl:blit image target 2.4 1.6)
+    (is (= rl:+blue+ (rl:pixel target 3 2)))
+    (is (= 8 (rl:image-width (rl:resize-image image 8.0 6.0))))
+    (is (zerop (length (rl:image-pixels (rl:resize-image image 0 0)))))))
+
+(test a-matrix-of-rows-that-depend-on-each-other-has-no-inverse
+  ;; Of nothing, rounding leaves a little, which is not a number to divide by.
+  (signals division-by-zero (rl:mat4-invert (rl:mat4 1 2 3 4  5 6 7 8  9 10 11 12  13 14 15 16)))
+  (signals division-by-zero (rl:mat4-invert (rl:mat4* (rl:mat4-rotate 30 (rl:vec3 1 2 3)) (rl:mat4-scale 1 1 0))))
+  ;; A camera far from what it looks at, with something near it in view, loses most of its digits and has one.
+  (flet ((camera (near far &rest eye)
+           (rl:mat4* (rl:mat4-perspective 60 1.5 near far) (rl:mat4-look-at (apply #'rl:vec3 eye) (rl:vec3 0 0 0) (rl:vec3 0 1 0)))))
+    (finishes (rl:mat4-invert (camera 0.001 100000 9000 4000 7000)))
+    (let* ((matrix (camera 0.1 1000 9 4 7)) (back (rl:mat4* (rl:mat4-invert matrix) matrix)))
+      (is (every (lambda (i) (near (if (zerop (mod i 5)) 1 0) (aref back i) 0.01)) '(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)))))
+  (is (= -1e7 (aref (rl:mat4-invert (rl:mat4-translate 1e7 1e7 1e7)) 12)))
+  (is (near 1e30 (aref (rl:mat4-invert (rl:mat4-scale 1e-30 1 1)) 0) 1e24)))
+
+(test two-lines-that-lie-on-each-other-meet
+  (flet ((meet (&rest numbers) (multiple-value-list (apply #'rl:segment-intersection numbers))))
+    (is (equal '(5.0 0.0) (meet 0 0 10 0  5 0 20 0)))
+    (is (equal '(5.0 0.0) (meet 0 0 10 0  20 0 5 0)))
+    (is (equal '(10.0 0.0) (meet 0 0 10 0  10 0 20 0)))
+    (is (equal '(nil) (meet 0 0 10 0  11 0 20 0)))
+    (is (equal '(nil) (meet 0 0 10 0  0 1 10 1)))
+    ;; A line may be a point.
+    (is (equal '(5.0 0.0) (meet 5 0 5 0  0 0 10 0)))
+    (is (equal '(5.0 0.0) (meet 0 0 10 0  5 0 5 0)))
+    (is (equal '(nil) (meet 5 1 5 1  0 0 10 0)))
+    (is (equal '(5.0 5.0) (meet 5 5 5 5  5 5 5 5)))
+    (is (equal '(5.0 5.0) (meet 0 0 10 10  0 10 10 0))))
+  ;; Whole numbers go in, and no fractions come out.
+  (is (typep (rl:lerp 0 10 1/3) 'single-float))
+  (is (typep (rl:remap 5 0 10 0 1) 'single-float)))
+
 (test mistyped-events-are-errors
   (signals error (with-frames () nil (frames '((:mouse-wheel 0 1))))))
 
@@ -1458,7 +1620,8 @@ layout remember belongs to the window, so that is where to ask for it."
     (funcall step)
     (destructuring-bind ((time dt) (before first-dt) &rest more) times
       (declare (ignore first-dt more))
-      (is (<= 0.2 (- time before)))
+      ;; The clock that is read goes in steps of some thousandths of a second.
+      (is (<= 0.15 (- time before)))
       (is (near dt 1/60 0.001) "The frame after a wait is no longer than others."))))
 
 (test the-first-frames-are-counted-right
@@ -1478,9 +1641,10 @@ layout remember belongs to the window, so that is where to ask for it."
     (is (< (first times) 0.2))))
 
 (test a-voice-that-waits-keeps-no-window-awake
-  (let* ((rl::*voices* '()) (window (rl:make-offscreen-window 20 20)) (drawn 0)
-         (step (rl::frame-stepper window (lambda () (incf drawn)) nil t)))
-    (setf (rl:voice-paused (rl:play-sound (rl:tone 440 1))) t)
+  (let* ((window (rl:make-offscreen-window 20 20)) (drawn 0)
+         (step (rl::frame-stepper window
+                                  (lambda () (when (= 1 (incf drawn)) (setf (rl:voice-paused (rl:play-sound (rl:tone 440 1))) t)))
+                                  nil t)))
     (dotimes (i 6) (funcall step))
     (is (= 3 drawn))))
 

@@ -53,7 +53,8 @@ do not change once made, so `eq` tells whether a new command is needed.
   what a user interface draws, and at each of their points it is known which way is out.
 - **Text and shapes share one image,** the atlas: glyphs are drawn into it the first time they
   are needed, and it has a white spot for plain colours. So a whole user interface is a handful of
-  commands. When the atlas is full it is emptied before the next frame. The glyphs a font has
+  commands. When the atlas is full it is emptied before the next frame. A glyph too large for it
+  is made at half the size, or a quarter, and drawn larger. The glyphs a font has
   in it are noted in the atlas, not in the font, so each window can have an atlas of its own.
 - **UVs are in pixels,** not fractions, so that the atlas can grow while a frame is being made.
 
@@ -284,6 +285,11 @@ know their parents by a dynamic variable instead of a global stack.
 PNG and WAV are read and written, and TrueType is read, by code here, because the formats
 are small and stable and any library for them would be a dependency to keep up. Compressed
 music, JPEG and hinted or variable fonts are not: `InterVariable.ttf` is drawn in its default shape.
+
+A file that is cut short or damaged gives the condition of its kind, `bad-image`, `bad-sound` or
+`bad-font`, and soon: no file is given more room than its size can account for, and every read of a
+font is compared with its length, since a page and an app are compiled without checks. A font is
+looked at when it is loaded only as far as its tables; a damaged glyph is found when it is first drawn.
 
 ## Testing
 

@@ -58,11 +58,12 @@ vector of octets. FALLBACK is a font to take missing characters from."
     (the single-float
          (or (gethash code advances)
              (setf (gethash code advances)
-                   (if (char= char #\Tab)
-                       (* 4 (character-advance font #\Space))
-                       (multiple-value-bind (glyph font) (font-glyph font code)
-                         (let ((typeface (font-typeface font)))
-                           (/ (f32 (glyph-advance typeface glyph)) (typeface-units typeface))))))))))
+                   (case char
+                     (#\Tab (* 4 (character-advance font #\Space)))
+                     (#\Return 0.0)     ; before a newline, in text from Windows
+                     (t (multiple-value-bind (glyph font) (font-glyph font code)
+                          (let ((typeface (font-typeface font)))
+                            (/ (f32 (glyph-advance typeface glyph)) (typeface-units typeface)))))))))))
 
 (defun line-height (&key (size 20) (font *font*))
   "The distance between two lines of text."
@@ -70,17 +71,20 @@ vector of octets. FALLBACK is a font to take missing characters from."
     (* (font-scale font (f32 size))
        (+ (- (typeface-ascent typeface) (typeface-descent typeface)) (typeface-line-gap typeface)))))
 
-(defstruct (sprite (:constructor make-sprite (x y width height left top)))
-  "Where a glyph is in the atlas, and where it goes from the pen."
+(defstruct (sprite (:constructor make-sprite (x y width height left top scale)))
+  "Where a glyph is in the atlas, and where it goes from the pen. SCALE is how many times larger it is drawn
+than it is there: more than 1 for a glyph too large for the atlas."
   (x 0.0 :type f32) (y 0.0 :type f32) (width 0.0 :type f32) (height 0.0 :type f32)
-  (left 0.0 :type f32) (top 0.0 :type f32))
+  (left 0.0 :type f32) (top 0.0 :type f32) (scale 1.0 :type f32))
 
 (defun make-glyph-sprite (font code pixels phase)
   "Put the character CODE in the atlas; return its sprite, or nil if it has no
 picture or the atlas is full."
   (multiple-value-bind (glyph font) (font-glyph font code)
-    (multiple-value-bind (cover width height left top)
-        (rasterize-glyph (font-typeface font) glyph (font-scale font (f32 pixels)) (/ phase 4.0))
+    (multiple-value-bind (cover width height left top shrunk)
+        ;; A tab and the end of a line from Windows are room, not the box of a missing glyph.
+        (unless (member code '(9 13))
+          (rasterize-glyph (font-typeface font) glyph (font-scale font (f32 pixels)) (/ phase 4.0) (1- +atlas-width+)))
       (when cover
         (multiple-value-bind (x y) (atlas-place *atlas* width height)
           (when x
@@ -90,7 +94,7 @@ picture or the atlas is full."
                   (setf (aref pixels (+ x column (* +atlas-width+ (+ y row))))
                         (logior #xFFFFFF00 (aref cover (+ column (* row width)))))))
               (touch image))
-            (make-sprite (f32 x) (f32 y) (f32 width) (f32 height) (f32 left) (f32 top))))))))
+            (make-sprite (f32 x) (f32 y) (f32 width) (f32 height) (f32 left) (f32 top) (f32 shrunk))))))))
 
 (defun font-sprites (font)
   "The sprites of FONT that are in the atlas: a table, see GLYPH-SPRITE."
@@ -108,7 +112,7 @@ are kept."
           sprite
           (let ((sprite (make-glyph-sprite font code pixels phase)))
             ;; Without room there is no picture this time, but maybe the next.
-            (unless (atlas-full *atlas*)
+            (when (or sprite (not (atlas-full *atlas*)))
               (setf (gethash key sprites) sprite))
             sprite)))))
 
@@ -197,10 +201,10 @@ does. Returns the x at which the last line ends."
                         pen (/ (- (f32 whole) tx) scale))))
               (let ((sprite (glyph-sprite sprites font (char-code char) pixels phase)))
                 (when sprite
-                  (let ((left (+ pen (* ratio (sprite-left sprite))))
-                        (top (+ baseline (* ratio (sprite-top sprite))))
-                        (width (sprite-width sprite)) (height (sprite-height sprite))
-                        (u (sprite-x sprite)) (v (sprite-y sprite)))
+                  (let* ((ratio (* ratio (sprite-scale sprite)))
+                         (left (+ pen (* ratio (sprite-left sprite)))) (top (+ baseline (* ratio (sprite-top sprite))))
+                         (width (sprite-width sprite)) (height (sprite-height sprite))
+                         (u (sprite-x sprite)) (v (sprite-y sprite)))
                     (%quad left top (+ left (* ratio width)) (+ top (* ratio height))
                            u v (+ u width) (+ v height) color)))))
             (setf last-end (+ x dx (if (zerop advance) (* size (character-advance font char)) advance))))

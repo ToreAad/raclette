@@ -4,6 +4,8 @@
 ;;; read is what screen text needs: the tables head, hhea, maxp, hmtx, cmap,
 ;;; loca and glyf. Hinting instructions are ignored, as they are on most
 ;;; screens today; OpenType fonts with PostScript outlines are not read.
+;;; A file may be cut short or damaged, and a page and an app are compiled without
+;;; checks, so every read is compared here with the length of the file.
 
 (defstruct (typeface (:constructor %make-typeface))
   "A TrueType font file, and where the parts of it are."
@@ -22,17 +24,32 @@
 
 (define-condition bad-font (error)
   ((reason :initarg :reason :reader bad-font-reason))
-  (:documentation "The data given to LOAD-FONT is not a TrueType font raclette can read.")
+  (:documentation "The data given to LOAD-FONT is not a TrueType font raclette can read. LOAD-FONT signals
+it, and so does drawing or measuring a glyph that is damaged.")
   (:report (lambda (condition stream)
              (format stream "This font cannot be used: ~A." (bad-font-reason condition)))))
 
 (defun bad-font (control &rest arguments)
   (error 'bad-font :reason (apply #'format nil control arguments)))
 
-(declaim (inline u16-at s16-at))
+(declaim (ftype (function () nil) cut-short))
+(defun cut-short ()
+  (bad-font "it is cut short or damaged"))
+
+(declaim (inline octet-at u16-at s16-at long-at))
+(defun octet-at (data position)
+  (declare (type u8-vector data) (type fixnum position))
+  (if (< -1 position (length data)) (aref data position) (cut-short)))
+
 (defun u16-at (data position)
   (declare (type u8-vector data) (type fixnum position))
-  (logior (ash (aref data position) 8) (aref data (1+ position))))
+  (if (< -1 position (1- (length data)))
+      (logior (ash (aref data position) 8) (aref data (1+ position)))
+      (cut-short)))
+
+(defun long-at (data position)
+  (declare (type u8-vector data) (type fixnum position))
+  (if (< -1 position (- (length data) 3)) (u32-at data position) (cut-short)))
 
 (defun s16-at (data position)
   (let ((n (u16-at data position)))
@@ -43,23 +60,25 @@
   (let ((best nil) (best-format 0))
     (dotimes (i (u16-at data (+ cmap 2)))
       (let* ((record (+ cmap 4 (* 8 i))) (platform (u16-at data record))
-             (table (+ cmap (u32-at data (+ record 4)))) (format (u16-at data table)))
+             (table (+ cmap (long-at data (+ record 4)))) (format (u16-at data table)))
         (when (and (member platform '(0 3)) (member format '(4 12)) (> format best-format))
           (setf best table best-format format))))
     (case best-format
-      (12 (let ((groups (u32-at data (+ best 12))))
+      (12 (let ((groups (long-at data (+ best 12))))
+            (when (> (+ best 16 (* 12 groups)) (length data)) (cut-short))
             (lambda (code)
               ;; Binary search in the groups, which are in order.
               (let ((low 0) (high (1- groups)))
                 (loop while (<= low high)
                       do (let* ((middle (ash (+ low high) -1)) (group (+ best 16 (* 12 middle))))
-                           (cond ((< code (u32-at data group)) (setf high (1- middle)))
-                                 ((> code (u32-at data (+ group 4))) (setf low (1+ middle)))
-                                 (t (return (+ (u32-at data (+ group 8)) (- code (u32-at data group)))))))
+                           (cond ((< code (long-at data group)) (setf high (1- middle)))
+                                 ((> code (long-at data (+ group 4))) (setf low (1+ middle)))
+                                 (t (return (+ (long-at data (+ group 8)) (- code (long-at data group)))))))
                       finally (return 0))))))
       (4 (let* ((segments (floor (u16-at data (+ best 6)) 2))
                 (ends (+ best 14)) (starts (+ ends (* 2 segments) 2))
                 (deltas (+ starts (* 2 segments))) (offsets (+ deltas (* 2 segments))))
+           (when (> (+ offsets (* 2 segments)) (length data)) (cut-short))
            (lambda (code)
              (if (> code #xFFFF)
                  0
@@ -76,6 +95,20 @@
                        finally (return 0))))))
       (t (bad-font "it has no table of Unicode characters")))))
 
+(defun check-typeface (typeface)
+  "Signal BAD-FONT unless the tables of TYPEFACE are as large as it says they are."
+  (let ((length (length (typeface-data typeface))) (metrics (typeface-metric-count typeface)))
+    (unless (<= 16 (typeface-units typeface) 16384)
+      (bad-font "it has ~D units to the em" (typeface-units typeface)))
+    (unless (plusp metrics) (bad-font "it does not say how wide its glyphs are"))
+    (unless (and (<= (+ (typeface-hmtx typeface) (* 4 metrics)) length)
+                 (<= (+ (typeface-loca typeface)
+                        (* (if (typeface-long-offsets typeface) 4 2) (1+ (typeface-glyph-count typeface))))
+                     length)
+                 (<= (typeface-glyf typeface) length))
+      (cut-short))
+    typeface))
+
 (defun parse-typeface (data)
   "The typeface in DATA, the contents of a TrueType file."
   (when (< (length data) 12) (bad-font "the file is too short"))
@@ -87,10 +120,11 @@
            (dotimes (i (u16-at data 4) (bad-font "the table ~A is missing" name))
              (let ((record (+ 12 (* 16 i))))
                (when (loop for char across name for j from 0
-                           always (= (char-code char) (aref data (+ record j))))
-                 (return (u32-at data (+ record 8))))))))
+                           always (= (char-code char) (octet-at data (+ record j))))
+                 (return (long-at data (+ record 8))))))))
     (let ((head (table "head")) (hhea (table "hhea")))
-      (%make-typeface :data data
+      (check-typeface
+       (%make-typeface :data data
                       :units (u16-at data (+ head 18))
                       :long-offsets (= 1 (u16-at data (+ head 50)))
                       :ascent (s16-at data (+ hhea 4))
@@ -99,7 +133,7 @@
                       :metric-count (u16-at data (+ hhea 34))
                       :glyph-count (u16-at data (+ (table "maxp") 4))
                       :loca (table "loca") :glyf (table "glyf") :hmtx (table "hmtx")
-                      :characters (character-map data (table "cmap"))))))
+                      :characters (character-map data (table "cmap")))))))
 
 (defun glyph-advance (typeface glyph)
   "How far the text moves on after GLYPH, in units of the em."
@@ -112,7 +146,7 @@
     (when (< -1 glyph (typeface-glyph-count typeface))
       (multiple-value-bind (start end)
           (if (typeface-long-offsets typeface)
-              (values (u32-at data (+ loca (* 4 glyph))) (u32-at data (+ loca (* 4 glyph) 4)))
+              (values (long-at data (+ loca (* 4 glyph))) (long-at data (+ loca (* 4 glyph) 4)))
               (values (* 2 (u16-at data (+ loca (* 2 glyph)))) (* 2 (u16-at data (+ loca (* 2 glyph) 2)))))
         (when (< start end)
           (+ (typeface-glyf typeface) start))))))
@@ -120,13 +154,13 @@
 (defun simple-contours (data position contour-count)
   "The contours of an outline: lists of points (x y on-curve-p)."
   (let* ((ends (loop for i below contour-count collect (u16-at data (+ position (* 2 i)))))
-         (count (if ends (1+ (car (last ends))) 0))
+         (count (if ends (1+ (reduce #'max ends)) 0)) ; in a sound file the last end is the largest
          (position (+ position (* 2 contour-count)))
          (position (+ position 2 (u16-at data position))) ; past the instructions
          (flags (make-array count)) (xs (make-array count)) (ys (make-array count)))
     (loop with i = 0
           while (< i count)
-          do (let* ((flag (aref data position)) (repeat (if (logbitp 3 flag) (aref data (1+ position)) 0)))
+          do (let* ((flag (octet-at data position)) (repeat (if (logbitp 3 flag) (octet-at data (1+ position)) 0)))
                (incf position (if (logbitp 3 flag) 2 1))
                (loop repeat (1+ repeat)
                      while (< i count)
@@ -137,8 +171,8 @@
                  (let ((flag (aref flags i)))
                    (cond ((logbitp short-bit flag)
                           (if (logbitp same-bit flag)
-                              (incf value (aref data position))
-                              (decf value (aref data position)))
+                              (incf value (octet-at data position))
+                              (decf value (octet-at data position)))
                           (incf position))
                          ((not (logbitp same-bit flag))
                           (incf value (s16-at data position))
@@ -146,25 +180,35 @@
                    (setf (aref into i) value))))))
       (coordinates xs 1 4)
       (coordinates ys 2 5))
-    (loop for start = 0 then (1+ end)
-          for end in ends
-          when (<= start end)
-            collect (loop for i from start to end
-                          collect (list (aref xs i) (aref ys i) (logbitp 0 (aref flags i)))))))
+    ;; In a damaged file an end may come before the one before it. No point is in two contours.
+    (let ((start 0))
+      (loop for end in ends
+            when (<= start end)
+              collect (prog1 (loop for i from start to end
+                                   collect (list (aref xs i) (aref ys i) (logbitp 0 (aref flags i))))
+                        (setf start (1+ end)))))))
 
-(defun glyph-contours (typeface glyph &optional (depth 0))
-  "The outline of GLYPH: a list of contours, each a list of (x y on-curve-p)."
+(defun count-points (so-far count)
+  "Add COUNT to the points that a glyph has SO-FAR, and signal BAD-FONT if no sound glyph has so many."
+  (when (> (incf (first so-far) count) 16384) (bad-font "a glyph has more than 16384 points")))
+
+(defun glyph-contours (typeface glyph &optional (depth 0) (points (list 0)))
+  "The outline of GLYPH: a list of contours, each a list of (x y on-curve-p). POINTS counts them."
   (let ((location (glyph-location typeface glyph)) (data (typeface-data typeface)))
     (when (and location (< depth 8))
       (let ((contour-count (s16-at data location)) (position (+ location 10)))
         (if (>= contour-count 0)
-            (simple-contours data position contour-count)
+            (let ((contours (simple-contours data position contour-count)))
+              (count-points points (reduce #'+ contours :key #'length))
+              contours)
             ;; Made of other glyphs, moved and scaled.
             (loop
               for flags = (u16-at data position)
               for part = (u16-at data (+ position 2))
+              ;; A damaged glyph may be made of itself, many times over.
+              do (count-points points 1)
               append (flet ((fixed () (prog1 (/ (s16-at data position) 16384.0) (incf position 2)))
-                            (s8 (at) (let ((n (aref data at))) (if (logbitp 7 n) (- n 256) n))))
+                            (s8 (at) (let ((n (octet-at data at))) (if (logbitp 7 n) (- n 256) n))))
                        (incf position 4)
                        (multiple-value-bind (dx dy)
                            (cond ((not (logbitp 1 flags)) (values 0 0)) ; matched points: rare, ignored
@@ -175,7 +219,7 @@
                            (cond ((logbitp 3 flags) (setf a (fixed) d a))
                                  ((logbitp 6 flags) (setf a (fixed) d (fixed)))
                                  ((logbitp 7 flags) (setf a (fixed) b (fixed) c (fixed) d (fixed))))
-                           (loop for contour in (glyph-contours typeface part (1+ depth))
+                           (loop for contour in (glyph-contours typeface part (1+ depth) points)
                                  collect (loop for (x y on) in contour
                                                collect (list (+ (* a x) (* c y) dx) (+ (* b x) (* d y) dy) on))))))
               while (logbitp 5 flags)))))))
@@ -265,10 +309,22 @@ WIDTH times HEIGHT octets. The outline must end before the last column."
             do (setf (aref result i) (min 255 (round (* 255 (abs (+ sum (aref cover i)))))))
                (incf sum (aref beyond i))))))
 
-(defun rasterize-glyph (typeface glyph scale shift)
+(defun rasterize-glyph (typeface glyph scale shift &optional (limit 1023))
   "The picture of GLYPH with SCALE pixels to the unit, moved SHIFT of a pixel to
 the right: a vector of coverages 0 to 255, its width and height, and how far
-right of the pen and below the line its corner is. Nil if there is nothing to see."
+right of the pen and below the line its corner is. Nil if there is nothing to see.
+A picture wider or higher than LIMIT is made at half the scale instead, as often as
+it takes, and the last value is how many times smaller than asked for it is."
+  (multiple-value-bind (lines x0 y0 x1 y1 shrunk) (glyph-lines typeface glyph scale shift (- limit 4))
+    (when (and lines (< x0 x1) (< y0 y1))
+      (let* ((left (floor x0)) (top (floor y0))
+             (width (+ 2 (- (ceiling x1) left))) (height (+ 1 (- (ceiling y1) top)))
+             (lines (loop for (ax ay bx by) in lines collect (list (- ax left) (- ay top) (- bx left) (- by top)))))
+        (values (fill-outline lines width height) width height left top shrunk)))))
+
+(defun glyph-lines (typeface glyph scale shift limit)
+  "The lines that the outline of GLYPH is made of, in pixels, and the box they are in as four values. A box
+wider or higher than LIMIT is halved, with its lines, until it is not, and the last value is how often."
   (let ((lines '()) (x0 1e9) (y0 1e9) (x1 -1e9) (y1 -1e9))
     (dolist (contour (glyph-contours typeface glyph))
       (map-contour-lines
@@ -278,8 +334,10 @@ right of the pen and below the line its corner is. Nil if there is nothing to se
            (setf x0 (min x0 ax bx) y0 (min y0 ay by) x1 (max x1 ax bx) y1 (max y1 ay by))
            (push (list ax ay bx by) lines)))
        contour))
-    (when (and lines (< x0 x1) (< y0 y1))
-      (let* ((left (floor x0)) (top (floor y0))
-             (width (+ 2 (- (ceiling x1) left))) (height (+ 1 (- (ceiling y1) top)))
-             (lines (loop for (ax ay bx by) in lines collect (list (- ax left) (- ay top) (- bx left) (- by top)))))
-        (values (fill-outline lines width height) width height left top)))))
+    (let* ((shrunk (loop for n = 1 then (* 2 n) while (> (/ (max (- x1 x0) (- y1 y0)) n) limit) finally (return n)))
+           (lines (if (= shrunk 1) lines (loop for line in lines collect (loop for x in line collect (/ x shrunk))))))
+      ;; Filling takes as long as the rows that the lines cross are many. Of a damaged glyph they can be
+      ;; without number; of a sound one they are some tens of thousands.
+      (when (> (loop for (nil ay nil by) in lines sum (1+ (abs (- by ay)))) 1e6)
+        (bad-font "a glyph has more lines than can be filled"))
+      (values lines (/ x0 shrunk) (/ y0 shrunk) (/ x1 shrunk) (/ y1 shrunk) shrunk))))

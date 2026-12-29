@@ -1088,6 +1088,7 @@ How the image looks when it is scaled: :LINEAR is smooth, :NEAREST keeps the pix
 
 ```text
 The colour of IMAGE at column X, row Y; clear outside the image. Setf-able.
+X and Y may be any numbers, as the place of the mouse: the pixel is the one they are in.
 ```
 
 ```lisp
@@ -1192,7 +1193,8 @@ bad-font ; condition
 ```
 
 ```text
-The data given to LOAD-FONT is not a TrueType font raclette can read.
+The data given to LOAD-FONT is not a TrueType font raclette can read. LOAD-FONT signals
+it, and so does drawing or measuring a glyph that is damaged.
 ```
 
 ```lisp
@@ -1430,7 +1432,8 @@ The view from EYE towards TARGET, with UP upwards.
 ```
 
 ```text
-The matrix that undoes MATRIX. Signals DIVISION-BY-ZERO if none does.
+The matrix that undoes MATRIX. Signals DIVISION-BY-ZERO if none does. A matrix whose rows depend on
+each other only until they are rounded to single floats has one, of very large numbers.
 ```
 
 ```lisp
@@ -1890,7 +1893,8 @@ True if the circle around CX, CY touches or overlaps the rectangle.
 
 ```text
 Where the line from A to B crosses the line from C to D: its x and y as
-values, or nil if the two do not meet.
+values, or nil if the two do not meet. Of two that lie on each other, it is the
+first point of A to B that is on both.
 ```
 
 ## raclette.ui

@@ -58,12 +58,13 @@ is full. It is then emptied before the next frame."
                              (and (<= height shelf-height (+ 4 (floor (* height 5) 4)))
                                   (<= (+ x width) +atlas-width+))))
                          (atlas-shelves atlas))))
+    ;; What can never be there is no reason to empty the atlas.
+    (when (or (> width +atlas-width+) (> height +atlas-limit+)) (return-from atlas-place nil))
     (unless shelf
       (loop while (and (> (+ (atlas-bottom atlas) height) (image-height (atlas-image atlas)))
                        (< (image-height (atlas-image atlas)) +atlas-limit+))
             do (grow-atlas atlas))
-      (cond ((or (> width +atlas-width+)
-                 (> (+ (atlas-bottom atlas) height) (image-height (atlas-image atlas))))
+      (cond ((> (+ (atlas-bottom atlas) height) (image-height (atlas-image atlas)))
              (setf (atlas-full atlas) t)
              (return-from atlas-place nil))
             (t

@@ -38,11 +38,13 @@
 
 (defun lerp (a b amount)
   "The number AMOUNT (0 to 1) of the way from A to B."
-  (+ a (* (- b a) amount)))
+  (let ((a (f32 a)) (b (f32 b)))
+    (+ a (* (- b a) (f32 amount)))))
 
 (defun remap (x from-low from-high to-low to-high)
   "X moved from the range FROM-LOW..FROM-HIGH to the range TO-LOW..TO-HIGH."
-  (lerp to-low to-high (/ (- x from-low) (- from-high from-low))))
+  (with-f32 (x from-low from-high)
+    (lerp to-low to-high (/ (- x from-low) (- from-high from-low)))))
 
 (defmacro document (&rest names-and-strings)
   "Give functions that DEFSTRUCT made their documentation."

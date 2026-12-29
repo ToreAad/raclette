@@ -153,30 +153,40 @@
         (%vec3 (/ x w) (/ y w) (/ z w)))))
 
 (defun mat4-invert (matrix)
-  "The matrix that undoes MATRIX. Signals DIVISION-BY-ZERO if none does."
-  ;; Gauss-Jordan elimination on the matrix with the identity beside it.
-  (let ((a (make-array '(4 8) :initial-element 0d0)))
+  "The matrix that undoes MATRIX. Signals DIVISION-BY-ZERO if none does. A matrix whose rows depend on
+each other only until they are rounded to single floats has one, of very large numbers."
+  ;; Gauss-Jordan elimination on the matrix with the identity beside it. SIZE has, for each number on the
+  ;; left, the sum of what it was made of without signs: a number much smaller than that is only what
+  ;; rounding left of nothing.
+  (let ((a (make-array '(4 8) :initial-element 0d0)) (size (make-array '(4 4) :initial-element 0d0)))
     (dotimes (row 4)
       (setf (aref a row (+ 4 row)) 1d0)
       (dotimes (column 4)
-        (setf (aref a row column) (float (aref matrix (+ row (* 4 column))) 1d0))))
+        (setf (aref a row column) (float (aref matrix (+ row (* 4 column))) 1d0)
+              (aref size row column) (abs (aref a row column)))))
     (dotimes (k 4)
       (let ((pivot (loop with best = k
                          for row from k below 4
                          when (> (abs (aref a row k)) (abs (aref a best k))) do (setf best row)
                          finally (return best))))
-        (when (zerop (aref a pivot k))
+        (when (<= (abs (aref a pivot k)) (* 1d-9 (aref size pivot k)))
           (error 'division-by-zero :operation 'mat4-invert :operands (list matrix)))
         (dotimes (column 8)
           (rotatef (aref a k column) (aref a pivot column)))
+        (dotimes (column 4)
+          (rotatef (aref size k column) (aref size pivot column)))
         (let ((scale (/ (aref a k k))))
           (dotimes (column 8)
-            (setf (aref a k column) (* scale (aref a k column)))))
+            (setf (aref a k column) (* scale (aref a k column))))
+          (dotimes (column 4)
+            (setf (aref size k column) (* (abs scale) (aref size k column)))))
         (dotimes (row 4)
           (unless (= row k)
             (let ((factor (aref a row k)))
               (dotimes (column 8)
-                (decf (aref a row column) (* factor (aref a k column)))))))))
+                (decf (aref a row column) (* factor (aref a k column))))
+              (dotimes (column 4)
+                (incf (aref size row column) (* (abs factor) (aref size k column)))))))))
     (let ((m (make-f32-vector 16)))
       (dotimes (row 4 m)
         (dotimes (column 4)
@@ -222,10 +232,28 @@
 
 (defun segment-intersection (ax ay bx by cx cy dx dy)
   "Where the line from A to B crosses the line from C to D: its x and y as
-values, or nil if the two do not meet."
-  (let ((cross (- (* (- bx ax) (- dy cy)) (* (- by ay) (- dx cx)))))
-    (unless (zerop cross)
-      (let ((s (/ (- (* (- cx ax) (- dy cy)) (* (- cy ay) (- dx cx))) cross))
-            (u (/ (- (* (- cx ax) (- by ay)) (* (- cy ay) (- bx ax))) cross)))
-        (when (and (<= 0 s 1) (<= 0 u 1))
-          (values (+ ax (* s (- bx ax))) (+ ay (* s (- by ay)))))))))
+values, or nil if the two do not meet. Of two that lie on each other, it is the
+first point of A to B that is on both."
+  (with-f32 (ax ay bx by cx cy dx dy)
+    (let ((cross (- (* (- bx ax) (- dy cy)) (* (- by ay) (- dx cx)))))
+      (if (zerop cross)
+          (shared-point ax ay bx by cx cy dx dy)
+          (let ((s (/ (- (* (- cx ax) (- dy cy)) (* (- cy ay) (- dx cx))) cross))
+                (u (/ (- (* (- cx ax) (- by ay)) (* (- cy ay) (- bx ax))) cross)))
+            (when (and (<= 0 s 1) (<= 0 u 1))
+              (values (+ ax (* s (- bx ax))) (+ ay (* s (- by ay))))))))))
+
+(defun shared-point (ax ay bx by cx cy dx dy)
+  "The first point of A to B that is on C to D too, for two lines that go the same way; or nil."
+  (let ((length (+ (expt (- bx ax) 2) (expt (- by ay) 2))))
+    (flet ((along (x y) (/ (+ (* (- x ax) (- bx ax)) (* (- y ay) (- by ay))) length))
+           (beside-p (x y) (not (zerop (- (* (- x ax) (- by ay)) (* (- y ay) (- bx ax)))))))
+      (cond ((zerop length)
+             ;; A to B is a point. It is on C to D, or it is C, which is D.
+             (if (and (= cx dx) (= cy dy))
+                 (when (and (= ax cx) (= ay cy)) (values ax ay))
+                 (when (shared-point cx cy dx dy ax ay bx by) (values ax ay))))
+            ((or (beside-p cx cy) (beside-p dx dy)) nil)
+            (t (let ((first (max 0.0 (min (along cx cy) (along dx dy)))) (last (min 1.0 (max (along cx cy) (along dx dy)))))
+                 (when (<= first last)
+                   (values (+ ax (* first (- bx ax))) (+ ay (* first (- by ay)))))))))))

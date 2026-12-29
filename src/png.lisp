@@ -35,7 +35,7 @@ number of octets in a pixel."
 
 (defstruct png
   "What a PNG file says about its picture, and the DATA of it, unpacked."
-  (width nil) (height 0 :type fixnum) (depth 8 :type (integer 1 16)) (kind 0 :type fixnum) (interlaced nil)
+  (width nil) (height 0 :type fixnum) (depth 8 :type (integer 0 255)) (kind 0 :type fixnum) (interlaced nil)
   (palette nil) (transparency nil)
   (data (make-u8-vector 0) :type u8-vector) (offset 0 :type fixnum)) ; how far in the data one has read
 
@@ -58,6 +58,7 @@ number of octets in a pixel."
   (let ((png (make-png)) (parts '()))
     (map-chunks (lambda (name start end)
                   (cond ((string= name "IHDR")
+                         (when (< (- end start) 13) (bad-image "the file ends too soon"))
                          (setf (png-width png) (u32-at bytes start) (png-height png) (u32-at bytes (+ start 4))
                                (png-depth png) (aref bytes (+ start 8)) (png-kind png) (aref bytes (+ start 9))
                                (png-interlaced png) (= 1 (aref bytes (+ start 12)))))
@@ -66,9 +67,24 @@ number of octets in a pixel."
                         ((string= name "IDAT") (push (subseq bytes start end) parts))))
                 bytes)
     (unless (and (png-width png) parts) (bad-image "the PNG has no picture in it"))
-    (let ((row (ceiling (* (png-width png) (png-channels png) (png-depth png)) 8)))
-      (setf (png-data png) (inflate (apply #'concatenate 'u8-vector (reverse parts)) (* (png-height png) (1+ row)))))
+    (check-png png)
+    (let ((row (ceiling (* (png-width png) (png-channels png) (png-depth png)) 8))
+          (packed (apply #'concatenate 'u8-vector (reverse parts))))
+      ;; Nothing unpacks to more than 1032 times its size, so a file that says it does is not given the room.
+      (when (> (* (png-height png) (1+ row)) (* 1032 (length packed))) (bad-image "the picture is cut short"))
+      (setf (png-data png) (inflate packed (* (png-height png) (1+ row)))))
     png))
+
+(defun check-png (png)
+  "Signal BAD-IMAGE unless the size and the kind of PNG are such as there are."
+  (let ((width (png-width png)) (height (png-height png)) (depth (png-depth png)))
+    (unless (and (<= 1 width 32768) (<= 1 height 32768))
+      (bad-image "it is ~D by ~D pixels, and an image is at most 32768 each way" width height))
+    (unless (member depth (case (png-kind png) (0 '(1 2 4 8 16)) (3 '(1 2 4 8)) (t '(8 16))))
+      (bad-image "~D bits do not go with colour type ~D" depth (png-kind png)))
+    ;; A colour that stands for nothing, but is too short to be one, stands for nothing at all.
+    (when (< (length (png-transparency png)) (case (png-kind png) (0 2) (2 6) (t 0)))
+      (setf (png-transparency png) nil))))
 
 (defun sample (png row i)
   "Sample I of the row that begins at ROW. Of 16 bits the high octet is enough."
@@ -90,13 +106,18 @@ number of octets in a pixel."
   "The colour of pixel X in the row that begins at ROW."
   (let* ((kind (png-kind png)) (transparency (png-transparency png)) (i (* x (png-channels png))) (a (sample png row i)))
     (flet ((next (n) (sample png row (+ i n)))
-           (key-p (n value)             ; is it the colour that stands for nothing?
+           (key-p (n)                   ; is it the colour that stands for nothing?
              (and transparency
-                  (= value (aref transparency (if (= (png-depth png) 16) (* 2 n) (1+ (* 2 n))))))))
+                  (if (= (png-depth png) 16)
+                      ;; Of 16 bits the low octet, which is not kept, counts here.
+                      (let ((at (+ row (* 2 (+ i n)))) (data (png-data png)))
+                        (and (= (aref data at) (aref transparency (* 2 n)))
+                             (= (aref data (1+ at)) (aref transparency (1+ (* 2 n))))))
+                      (= (sample png row (+ i n)) (aref transparency (1+ (* 2 n))))))))
       (ecase kind
         (0 (let ((grey (if (< (png-depth png) 8) (floor (* 255 a) (1- (ash 1 (png-depth png)))) a)))
-             (rgba grey grey grey (if (key-p 0 a) 0 255))))
-        (2 (let ((g (next 1)) (b (next 2))) (rgba a g b (if (and (key-p 0 a) (key-p 1 g) (key-p 2 b)) 0 255))))
+             (rgba grey grey grey (if (key-p 0) 0 255))))
+        (2 (rgba a (next 1) (next 2) (if (and (key-p 0) (key-p 1) (key-p 2)) 0 255)))
         (3 (palette-color png a))
         (4 (rgba a a a (next 1)))
         (6 (rgba a (next 1) (next 2) (next 3)))))))

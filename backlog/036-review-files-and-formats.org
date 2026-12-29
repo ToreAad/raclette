@@ -1,6 +1,6 @@
 #+TITLE: 036 What a review found: files, formats and numbers
 :PROPERTIES:
-:STATUS: TODO
+:STATUS: DONE
 :EPIC: Foundation
 :DEPENDS: 003 005
 :CREATED: 2026-12-28
@@ -55,3 +55,40 @@ If the design, acceptance criteria, or repository reality is ambiguous, stop and
 
 * References
 - [[file:../src/truetype.lisp][src/truetype.lisp]], [[file:../src/png.lisp][src/png.lisp]], [[file:../src/sound.lisp][src/sound.lisp]], [[file:../src/image.lisp][src/image.lisp]], [[file:../src/geometry.lisp][src/geometry.lisp]]
+
+* Results
+Done on 2026-12-29. Nine new tests, 60 checks; each fails with the code as it was, and the one of pictures fills the heap.
+
+- *Fonts.* Every read of a font goes through =octet-at=, =u16-at= or =long-at=, which compare with the length of the
+  file and signal =bad-font=. =check-typeface= looks at the tables when the font is loaded: units to the em from 16 to
+  16384, at least one width, and =hmtx=, =loca= and the tables of characters as large as they say. A damaged glyph is
+  found when it is first drawn or measured, and =bad-font= says so in its docstring
+- *Work on a damaged glyph is bounded.* A glyph has at most 16384 points, with the glyphs it is made of counted as one
+  each; no point is in two contours, which was what took seconds; and an outline whose lines cross more than a million
+  rows is not filled. A timed run of 6600 fonts, cut or with one octet changed, gave nothing but =bad-font=, and the
+  slowest took 1.4 seconds for 47 glyphs, none of them more than a tenth of a second
+- *Pictures.* =check-png= refuses a size above 32768 each way and a depth that does not go with the kind of colour, before
+  anything is unpacked. A file is not given more room than 1032 times its packed data, which is the most that can come
+  out of it. A =tRNS= chunk too short for the kind of colour is left out, and the picture is read without it
+- *16 bits.* The colour that stands for nothing is compared in both octets
+- *Sounds.* Every read in =decode-wav= is compared with the length, a rate of 0 is refused, and a file of 44 octets with no
+  samples is a sound of none
+- *Tabs and carriage returns* have no picture, and a carriage return has no width
+- *Large glyphs.* =rasterize-glyph= makes a glyph wider or higher than 1023 pixels at half the scale, as often as it takes,
+  and =draw-text= draws it larger by the =scale= of its sprite. What can never be in the atlas no longer has it emptied,
+  and what has a place while the atlas is full is remembered
+- *Images.* =pixel= and =(setf pixel)= take the pixel that a real number is in; =make-image=, =crop-image=, =blit= and
+  =resize-image= round. =(resize-image image 0 0)= is an image of no pixels. =%pixel= is what the loops here use
+- *=mat4-invert=* keeps, for each number, the sum of what it was made of, and signals when a number to divide by is less
+  than 1e-9 of that. So =(mat4 1 2 ... 16)= and a rotation of =(mat4-scale 1 1 0)= have no inverse. Not done: a matrix
+  whose rows depend on each other only before they were rounded to single floats, as =0.1 0.2 0.3 / 0.4 0.5 0.6 / 0.7 0.8
+  0.9=, still has an inverse of numbers around 1e7. A camera far from its target with a near plane close to it loses as
+  many digits and must have one, so the two cannot be told apart. The docstring says so
+- *=segment-intersection=* returns, for two lines that lie on each other, the first point of the first that is on both, and
+  takes lines that are points. It, =lerp= and =remap= return single floats
+
+Also here, since a test of this item found it: a window in memory that is run with =:idle= looks at its own voices, not at
+those of the window on the desktop, to know whether it may wait (=window-voices=). This belongs to 035.
+
+=just pictures= was run: four pictures differ from those in git, in the frames a second, a thread's number, where the
+paddle is and where a signal is in its period, which differ from run to run. They were left as they are.
