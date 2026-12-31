@@ -1,21 +1,27 @@
 package org.raclette;
 
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
+import android.database.Cursor;
 import android.graphics.Insets;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -29,6 +35,8 @@ import org.libsdl.app.SDLSurface;
 /** SDL's activity, with what a Lisp program needs besides: its files, and its name. */
 public class RacletteActivity extends SDLActivity {
     private BroadcastReceiver receiver;
+
+    private static final int CHOOSE_FILE = 0x7ac1; // SDL counts its own requests from 0
 
     private static native void evaluate(byte[] lisp);
 
@@ -113,12 +121,90 @@ public class RacletteActivity extends SDLActivity {
             to.mkdirs();
             for (String name : names) copy(assets, from + "/" + name, new File(to, name));
         } else {
-            try (InputStream in = assets.open(from); OutputStream out = new FileOutputStream(to)) {
-                byte[] buffer = new byte[65536];
-                for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
-            }
+            try (InputStream in = assets.open(from)) { copy(in, to); }
         }
     }
+
+    private static void copy(InputStream in, File to) throws IOException {
+        try (OutputStream out = new FileOutputStream(to)) {
+            byte[] buffer = new byte[65536];
+            for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+        }
+    }
+
+    /** Called from raclette.c: let the user send a copy of the file at PATH to another program. */
+    public void shareFile(byte[] path, byte[] type, byte[] title) {
+        File file = new File(text(path));
+        File copy = new File(SharedFiles.directory(this), file.getName());
+        try {
+            copy.getParentFile().mkdirs();
+            // The other program may take its time, so those shared before stay for a day.
+            File[] before = copy.getParentFile().listFiles();
+            if (before != null)
+                for (File each : before)
+                    if (each.lastModified() < System.currentTimeMillis() - 24 * 60 * 60 * 1000L) each.delete();
+            try (InputStream in = new FileInputStream(file)) { copy(in, copy); }
+        } catch (IOException e) {
+            throw new IllegalStateException("The file could not be shared: " + file, e);
+        }
+        Uri address = SharedFiles.address(this, copy);
+        Intent send = new Intent(Intent.ACTION_SEND).setType(text(type)).putExtra(Intent.EXTRA_STREAM, address)
+            .putExtra(Intent.EXTRA_SUBJECT, file.getName()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newRawUri(file.getName(), address)); // what the permission goes by
+        String heading = text(title);
+        runOnUiThread(() -> startActivity(Intent.createChooser(send, heading.isEmpty() ? null : heading)));
+    }
+
+    /** Called from raclette.c: let the user choose a file, anywhere Android has files. See onActivityResult. */
+    public void chooseFile() {
+        Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        runOnUiThread(() -> {
+            try {
+                startActivityForResult(open, CHOOSE_FILE);
+            } catch (ActivityNotFoundException e) {
+                Log.w("raclette", "This Android has nothing to choose a file with", e);
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        Uri uri = request == CHOOSE_FILE && result == RESULT_OK && data != null ? data.getData() : null;
+        // It may have to be fetched from the net first, so the screen does not wait for it.
+        if (uri != null) new Thread(() -> onNativeDropFile(fetch(uri).getPath()), "raclette file").start();
+    }
+
+    /** A copy of what is at URI, with its name, for Lisp opens files by theirs. There is none if it cannot be read. */
+    private File fetch(Uri uri) {
+        File directory = new File(getCacheDir(), "chosen");
+        delete(directory);
+        directory.mkdirs();
+        File file = new File(directory, "file");
+        try {
+            file = new File(directory, nameOf(uri));
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IOException("Nothing there");
+                copy(in, file);
+            }
+        } catch (IOException | RuntimeException e) { // the program that has the file can throw anything
+            Log.w("raclette", "The file could not be read: " + uri, e);
+            file.delete();
+        }
+        return file;
+    }
+
+    /** The name that the program that has it gives the file at URI, without what would lead out of a directory. */
+    private String nameOf(Uri uri) {
+        String name = null;
+        try (Cursor answer = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (answer != null && answer.moveToFirst()) name = answer.getString(0);
+        }
+        name = name == null ? "" : name.replaceAll("[/\\\\\\p{Cntrl}]", "-").replaceAll("^\\.+", "");
+        return name.isEmpty() ? "file" : name.length() > 80 ? name.substring(name.length() - 80) : name;
+    }
+
+    private static String text(byte[] octets) { return new String(octets, StandardCharsets.UTF_8); }
 
     /** Evaluate what "just android-evaluate" sends. Only for a program that is being developed. */
     private void listen() {

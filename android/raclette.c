@@ -32,6 +32,41 @@ void raclette_ground_is_light(int light) {
   (*env)->DeleteLocalRef(env, activity);
 }
 
+/* Text goes to Java as octets, since what JNI makes strings of is not quite UTF-8. */
+static jbyteArray octets(JNIEnv *env, const char *text) {
+  jsize length = strlen(text);
+  jbyteArray array = (*env)->NewByteArray(env, length);
+  if (array) (*env)->SetByteArrayRegion(env, array, 0, length, (const jbyte *)text);
+  return array;
+}
+
+/* Say in the log what went wrong in Java, and go on. */
+static void clear_exception(JNIEnv *env) {
+  if (!(*env)->ExceptionCheck(env)) return;
+  (*env)->ExceptionDescribe(env);
+  (*env)->ExceptionClear(env);
+}
+
+void raclette_share_file(const char *path, const char *type, const char *title) {
+  JNIEnv *env = SDL_GetAndroidJNIEnv();
+  if ((*env)->PushLocalFrame(env, 8)) { clear_exception(env); return; }
+  jobject activity = SDL_GetAndroidActivity();
+  jmethodID method = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, activity), "shareFile", "([B[B[B)V");
+  if (method) (*env)->CallVoidMethod(env, activity, method, octets(env, path), octets(env, type), octets(env, title));
+  clear_exception(env);
+  (*env)->PopLocalFrame(env, NULL);
+}
+
+void raclette_choose_file(void) {
+  JNIEnv *env = SDL_GetAndroidJNIEnv();
+  if ((*env)->PushLocalFrame(env, 8)) { clear_exception(env); return; }
+  jobject activity = SDL_GetAndroidActivity();
+  jmethodID method = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, activity), "chooseFile", "()V");
+  if (method) (*env)->CallVoidMethod(env, activity, method);
+  clear_exception(env);
+  (*env)->PopLocalFrame(env, NULL);
+}
+
 static EGLDisplay display = EGL_NO_DISPLAY; /* what the program drew with when it last lost the screen */
 static EGLContext context = EGL_NO_CONTEXT;
 

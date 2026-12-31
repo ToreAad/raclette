@@ -206,6 +206,27 @@ then Escape in the next frame. Otherwise it closes the window. raclette.ui does 
 ```
 
 ```lisp
+(share-file path &key (type "application/octet-stream") (title "") (window (the-window))) ; function
+```
+
+```text
+Let the user send a copy of the file at PATH to another program, such as one for mail or for files kept on the
+net, with TITLE over the choice of them. TYPE is what the file holds, as a MIME type. True on Android; elsewhere nothing
+happens, and it returns nil.
+```
+
+```lisp
+(choose-file &optional (window (the-window))) ; function
+```
+
+```text
+Let the user choose a file from what Android has, which may be on the net. A copy of it with the same name comes
+as if it was dropped on the window, in DROPPED-FILES and as an event, when it has been fetched. There is no file at that
+path if it could not be read, and it is gone when the next one is chosen. True on Android; elsewhere nothing
+happens, and it returns nil.
+```
+
+```lisp
 (elapsed-time) ; function
 ```
 

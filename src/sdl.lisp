@@ -492,6 +492,23 @@ context back without the window: PAUSED is then :DRAWING, and the frame reads it
 #+android
 (define-foreign (raclette-ground-is-light "raclette_ground_is_light" find-sdl-function) :void (light :int))
 #+android
+(define-foreign (raclette-share-file "raclette_share_file" find-sdl-function) :void
+  (path :string) (type :string) (title :string))
+#+android
+(define-foreign (raclette-choose-file "raclette_choose_file" find-sdl-function) :void)
+#+android
+(defmethod backend-share-file ((desktop desktop) path type title)
+  ;; Java does not know the directory that Lisp takes a name without one from.
+  (let ((path (truename path)))
+    (with-foreign-floats ()
+      (raclette-share-file (#+ecl namestring #-ecl uiop:native-namestring path) type title)))
+  t)
+#+android
+(defmethod backend-choose-file ((desktop desktop))
+  (with-foreign-floats () (raclette-choose-file))
+  t)
+
+#+android
 (defmethod backend-show :around ((desktop desktop))
   (unless (desktop-paused desktop)
     ;; The clock and the battery are on our ground, so they have to be dark on a light one.

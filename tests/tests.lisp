@@ -1432,6 +1432,11 @@ layout remember belongs to the window, so that is where to ask for it."
         (is (equal "Venus" (raclette.ui::demo-chosen demo)))
         (is (= 6 (length (planets))))))))
 
+(test files-are-shared-and-chosen-only-on-android
+  (rl:with-image (10 10)
+    (is (null (rl:share-file "/a")))
+    (is (null (rl:choose-file)))))
+
 (test only-what-passes-the-test-is-dropped
   (let ((dropped '()) (clicks 0) text button target)
     (with-frames ()

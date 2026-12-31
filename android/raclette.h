@@ -12,5 +12,7 @@ void raclette_glReadPixels(int x, int y, int width, int height, uint32_t format,
 void raclette_log(const char *text);
 void raclette_show_error(const char *text);
 void raclette_ground_is_light(int light);
+void raclette_share_file(const char *path, const char *type, const char *title);
+void raclette_choose_file(void);
 void raclette_watch(void);
 int raclette_keep_context(int keep);

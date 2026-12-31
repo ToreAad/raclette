@@ -91,6 +91,10 @@ while the APK is made: what its files do when they are loaded, they do on your c
   `rl:events` has `(:background)`; save what is not to be lost. Canvases can be read there with `rl:canvas-image`, and
   drawn on, but the screen is gone already: nothing is shown, and `rl:save-screenshot` gets nothing. Until the program is
   seen again it gets no frames and makes no sound.
+- **Files** of the program are its own: nobody else can read them, and they go when the program does. `rl:share-file` lets
+  the user send one to another program, such as Google Drive or one for mail, and `rl:choose-file` lets them choose one from
+  there. It comes as if it was dropped on the window, a while later, since it may have to be fetched. Neither needs a
+  permission. See that the file is there before you read it, and that it is what you think.
 - **What was drawn on a canvas** may be lost when the program has been in the background. Android keeps it as a rule.
 
 ```lisp
@@ -107,6 +111,13 @@ while the APK is made: what its files do when they are loaded, they do on your c
   (ui:with-ui ()
     (ui:window ("Notes" :x 0 :y 0 :width (rl:window-width) :height (rl:window-height) :fixed t :title-bar nil)
       (ui:text-area nil *notes* :height :fill))))
+```
+
+```common-lisp
+(rl:share-file (merge-pathnames "notes.txt" (uiop:xdg-data-home)) :type "text/plain")
+(rl:choose-file)
+;; and in each frame:
+(dolist (path (rl:dropped-files)) (when (probe-file path) (setf *notes* (uiop:read-file-string path))))
 ```
 
 ## Finding mistakes

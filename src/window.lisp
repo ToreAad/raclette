@@ -16,6 +16,12 @@
 EXPECT-TEXT has it."))
 (defgeneric backend-clipboard (backend)
   (:documentation "The text on the clipboard."))
+(defgeneric backend-share-file (backend path type title)
+  (:documentation "As SHARE-FILE has it. True if BACKEND can.")
+  (:method (backend path type title) (declare (ignore backend path type title)) nil))
+(defgeneric backend-choose-file (backend)
+  (:documentation "As CHOOSE-FILE has it. True if BACKEND can.")
+  (:method (backend) (declare (ignore backend)) nil))
 (defgeneric backend-sound-queued (backend)
   (:documentation "How many pairs of samples wait to be heard, or nil if there is no sound device."))
 (defgeneric backend-queue-sound (backend samples)
@@ -121,6 +127,19 @@ do this themselves."
 then Escape in the next frame. Otherwise it closes the window. raclette.ui does this itself."
   (setf (win-back (the-window)) t)
   nil)
+
+(defun share-file (path &key (type "application/octet-stream") (title "") (window (the-window)))
+  "Let the user send a copy of the file at PATH to another program, such as one for mail or for files kept on the
+net, with TITLE over the choice of them. TYPE is what the file holds, as a MIME type. True on Android; elsewhere nothing
+happens, and it returns nil."
+  (backend-share-file (win-backend window) path type title))
+
+(defun choose-file (&optional (window (the-window)))
+  "Let the user choose a file from what Android has, which may be on the net. A copy of it with the same name comes
+as if it was dropped on the window, in DROPPED-FILES and as an event, when it has been fetched. There is no file at that
+path if it could not be read, and it is gone when the next one is chosen. True on Android; elsewhere nothing
+happens, and it returns nil."
+  (backend-choose-file (win-backend window)))
 
 (defun clipboard (&optional (window (the-window)))
   "The text on the clipboard. Setf-able."

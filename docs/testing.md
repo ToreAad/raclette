@@ -65,7 +65,7 @@ in a frame of the window, as `*where*` is above.
 | `(:wheel x y)` | y is positive away from the user |
 | `(:key-down key)`, `(:key-up key)` | `(:key-down key repeated character modifiers)`: whether it repeats, the sign printed on it, and a list of what is held: `:shift`, `:ctrl`, `:alt`, `:altgr`, `:super` |
 | `(:text string)` | what is typed in a text field |
-| `(:drop-file path)` | |
+| `(:drop-file path)` | also what `choose-file` brings on [Android](android.md) |
 | `(:gamepad-down id button)`, `(:gamepad-up id button)`, `(:gamepad-axis id axis value)` | |
 | `(:resize width height density)`, `(:focus)`, `(:focus-lost)`, `(:exposed)`, `(:sound-device-added)`, `(:close)` | |
 | `(:background)`, `(:foreground)`, `(:keyboard-hidden)`, `(:back)` | on [Android](android.md) |

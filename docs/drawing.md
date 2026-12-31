@@ -64,7 +64,8 @@ For text use `typed-text`, not keys: it knows the user's keyboard and accents.
 `mouse-x`, `mouse-y`, `mouse-dx`, `mouse-dy` and `mouse-wheel` are what they say, and
 `dropped-files` holds the paths of files just dropped on the window. `pointer-kind` says whether
 a `:mouse`, a `:pen` or a finger, `:touch`, moved the mouse last. `fingers` has where each finger is, on
-[Android](android.md), where `expect-text` brings up the keyboard and `expect-back` is for the back button.
+[Android](android.md), where `expect-text` brings up the keyboard and `expect-back` is for the back button, and where
+`share-file` and `choose-file` take files out of the program and into it.
 
 `events` has all that happened since the last frame, in order, as [lists](testing.md#events). An editor
 needs that, since a slow frame may bring several letters with an arrow key between them:

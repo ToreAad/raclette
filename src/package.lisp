@@ -19,7 +19,7 @@
            #:retry-frame #:skip-frame
            #:window-width #:window-height #:window-density #:window-title #:window-focused-p
            #:fullscreen-p #:resize-window #:mouse-captured-p #:set-cursor #:clipboard
-           #:expect-text #:expect-back
+           #:expect-text #:expect-back #:share-file #:choose-file
            #:elapsed-time #:frame-time #:frame-count #:fps
            #:save-screenshot #:keep-picture
            #:no-sdl #:no-opengl)

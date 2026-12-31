@@ -180,6 +180,11 @@ see below. `nix/android.nix` makes the APK with Google's tools and without Gradl
   program has the screen again, and never holds an event back for a frame that may not come.
 - **The graphics card may forget everything** meanwhile. Textures are of a box of garbage, not of a desktop, so with a new box
   in `renew-card` they are all out of date.
+- **Files go out and in through Java.** `share-file` copies the file to `shared/` in the cache, and `SharedFiles.java`, which
+  is all that is needed of a provider, lets the program that the user chose read that copy. Those copies are deleted at the first
+  share a day later, as nobody tells when they have been read. `choose-file` gets an address and no path, so the activity copies what is there
+  to `chosen/`, in a thread of its own, and hands it to SDL as a file dropped on the window. That event waits in the queue
+  while the program does not have the screen. If Android ends the program meanwhile, the choice is lost.
 - **Events are held back** if one frame cannot tell them apart: a keyboard on the screen corrects a word with many backspaces
   and letters at once, and a key is pressed once in a frame. `split-events` leaves the rest for the next.
 
